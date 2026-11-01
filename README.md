@@ -1,36 +1,174 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DocNet
 
-## Getting Started
+DocNet helps patients discover doctors and arrange appointments through
+participating diagnostic centres. The project is a monorepo with a
+patient-facing website, a separately runnable API, and a PostgreSQL database.
 
-First, run the development server:
+## Project structure
+
+```text
+apps/
+  api/  Fastify API, PostgreSQL schema, migrations, and demo seed
+  web/  Next.js patient website
+```
+
+The provider directory is backed by PostgreSQL. Appointment availability and
+booking requests are not connected yet; those are a later build step. Patient
+accounts support email/password and phone verification in the local development
+environment. The phone-code simulator is disabled in production and does not
+send SMS. Demo directory records are illustrative and must not be presented as
+real or verified providers.
+
+## Requirements
+
+- Node.js 20.9 or later
+- npm 10 or later
+- PostgreSQL 15 or later
+
+## Local development
+
+Install dependencies from the repository root:
+
+```bash
+npm install
+```
+
+Create a local PostgreSQL database, then copy the environment examples:
+
+```bash
+createdb docnet_development
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env.local
+```
+
+Update `DATABASE_URL` in `apps/api/.env` to match your PostgreSQL username,
+password, host, and database. Set `AUTH_SECRET` to a unique random value with
+at least 32 bytes. For a local environment you can generate one with
+`openssl rand -base64 32`. Do not reuse the example or local development key
+in production. Apply the schema migration and, when a sample directory is
+useful for local development, seed clearly marked demo records:
+
+```bash
+npm run db:migrate
+DOCNET_ALLOW_DEMO_DATA=true npm run db:seed:demo
+```
+
+The demo seed is blocked in production and requires explicit opt-in. It creates
+illustrative records marked as demo and unverified; do not use it with real
+patient or provider data. It includes a City Life Polyclinic listing transcribed
+from user-provided photo notes. The listing is explicitly marked unverified;
+contact details, doctor roster, qualifications, and timings must be confirmed
+with the clinic before being relied on.
+
+For local phone sign-in, `PHONE_OTP_MODE=development` returns a temporary
+verification code in the API response and displays it in the website. This is
+only a development simulator; it does not send text messages and production
+startup rejects this mode. Real phone OTP requires integrating and configuring
+an SMS delivery provider.
+
+Start the website and API together from the repository root:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Website and API: <http://localhost:3001>
+- API health: <http://localhost:3001/api/health>
+- API readiness including database: <http://localhost:3001/api/ready>
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+The website proxies `/api/*` requests to the API bound to `127.0.0.1:4001`.
+Use the website URL for browser access; the API port is an internal local
+service and is not exposed as a second website address. If port 3001 is
+unavailable, stop the existing DocNet web process before starting the app.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Directory API
 
-## Learn More
+The homepage previews 10 randomly selected doctors from the matching local
+doctor directory in a horizontally scrollable carousel. **View all doctors**
+opens the searchable, paginated directory at `/doctors`; page navigation loads
+up to 50 results at a time without requiring the full database to be sent at
+once.
+The navigation links lead to the doctor directory, diagnostic-centre
+directory, and the corresponding homepage sections.
 
-To learn more about Next.js, take a look at the following resources:
+- `GET /api/doctors?q=&specialty=&location=&limit=20&offset=0` — published
+  doctors with their specialities and active diagnostic-centre partnerships.
+  Set `random=true` to randomly select results for the homepage carousel.
+- `GET /api/doctors/:doctorId` — one published doctor profile and its
+  participating diagnostic centres.
+- `GET /api/specialties` — specialities represented in the public directory.
+- `GET /api/locations` — areas with public doctor listings.
+- `GET /api/diagnostic-centres?limit=20&offset=0` — paginated centres linked to
+  published doctors, with doctor counts and contact details.
+- `GET /api/diagnostic-centres/:centreId` — a centre profile and its listed
+  doctors, including available timing/fee fields.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Doctor searches are database-filtered and paginated. The maximum page size is
+50. Fees are stored as integer paise in PostgreSQL and returned as
+`consultationFeePaise`. Centre listings and rosters are paginated where
+appropriate. Unknown fees, qualifications, experience, and timings remain null
+and are displayed as not provided rather than inferred.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+For local development, open the site at `http://localhost:3001`. API calls use
+the same origin through the website proxy, preserving the patient session
+cookie without browser cross-origin requests.
 
-## Deploy on Vercel
+## Patient accounts
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- The homepage `Sign up` link opens the account creation form at `/signup`;
+  successful registration takes the patient to `/profile`.
+- `/profile` displays the signed-in patient's name, contact details, and
+  verification status. Appointment history and medical records are not
+  available yet.
+- `POST /api/auth/signup` — register with full name, email, and password.
+- `POST /api/auth/login` — sign in with email and password.
+- `POST /api/auth/phone/request` — request a phone verification code.
+- `POST /api/auth/phone/verify` — verify the code and sign in or create a
+  patient account.
+- `GET /api/auth/me` — read the current patient session.
+- `POST /api/auth/logout` — invalidate the current session.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Sessions use opaque, random tokens in `HttpOnly`, `SameSite=Lax` cookies; only
+token hashes are stored in PostgreSQL. Passwords are stored as salted scrypt
+hashes. Phone codes are stored as keyed HMAC hashes, expire after five minutes,
+are single-use, and have attempt and resend limits. Mutating auth requests
+require a configured `Origin`. Email verification and account recovery are not
+implemented yet, so email accounts report `emailVerified: false`.
+
+## Database changes
+
+Edit `apps/api/src/db/schema.ts`, then generate and apply a migration:
+
+```bash
+npm run db:generate
+npm run db:migrate
+```
+
+Do not edit an already-applied migration. Add a new migration for subsequent
+schema changes.
+
+## Checks
+
+Run from the repository root:
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+npm run test:auth
+```
+
+## Environment variables
+
+| Variable | App | Purpose |
+| --- | --- | --- |
+| `API_HOST` | API | Listening interface; defaults to `127.0.0.1` |
+| `API_PORT` | API | Internal listening port; defaults to `4001` |
+| `WEB_ORIGIN` | API | Comma-separated allowed browser origins |
+| `DATABASE_URL` | API and migrations | PostgreSQL connection URL |
+| `AUTH_SECRET` | API | At least 32 random bytes for hashing phone OTP codes |
+| `PHONE_OTP_MODE` | API | `development` simulator or `disabled`; production requires `disabled` |
+| `DOCNET_API_URL` | Web | Internal API target for the same-origin proxy |
+| `DOCNET_ALLOW_DEMO_DATA` | Demo seed only | Must be `true` to seed sample records |
+
+Never commit `.env` files, credentials, or real patient information.

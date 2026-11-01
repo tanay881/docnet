@@ -2,25 +2,21 @@
   "name": "docnet",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
-  },
-  "dependencies": {
-    "next": "16.4.3",
-    "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "dev": "concurrently --kill-others-on-fail --names api,web \"npm run dev --workspace @docnet/api\" \"npm run dev --workspace @docnet/web\"",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspace @docnet/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:auth": "npm run test:auth --workspace @docnet/api",
+    "db:generate": "npm run db:generate --workspace @docnet/api",
+    "db:migrate": "npm run db:migrate --workspace @docnet/api",
+    "db:seed:demo": "npm run db:seed:demo --workspace @docnet/api"
   },
   "devDependencies": {
-    "@tailwindcss/turbopack": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.4.3",
-    "tailwindcss": "^4",
-    "typescript": "^5"
+    "concurrently": "^9.2.1"
   }
 }

@@ -6,6 +6,14 @@ export type ApiConfig = {
   authSecret: string;
   isProduction: boolean;
   phoneOtpMode: "development" | "disabled";
+  imageStorage: {
+    region: string;
+    bucket: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    publicBaseUrl: string;
+    endpoint?: string;
+  } | null;
 };
 
 function parsePort(value: string | undefined): number {
@@ -103,6 +111,58 @@ function parsePhoneOtpMode(
   return mode;
 }
 
+function parseImageStorage(
+  environment: NodeJS.ProcessEnv,
+  isProduction: boolean,
+): ApiConfig["imageStorage"] {
+  const values = {
+    region: environment.S3_REGION?.trim() ?? "",
+    bucket: environment.S3_BUCKET?.trim() ?? "",
+    accessKeyId: environment.S3_ACCESS_KEY_ID?.trim() ?? "",
+    secretAccessKey: environment.S3_SECRET_ACCESS_KEY?.trim() ?? "",
+    publicBaseUrl: environment.S3_PUBLIC_BASE_URL?.trim() ?? "",
+    endpoint: environment.S3_ENDPOINT?.trim() ?? "",
+  };
+  const configured = Object.values(values).some(Boolean);
+  if (!configured) return null;
+
+  if (
+    !values.region ||
+    !values.bucket ||
+    !values.accessKeyId ||
+    !values.secretAccessKey ||
+    !values.publicBaseUrl
+  ) {
+    throw new Error(
+      "Configure S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and S3_PUBLIC_BASE_URL together.",
+    );
+  }
+
+  const publicUrl = new URL(values.publicBaseUrl);
+  if (publicUrl.protocol !== "https:") {
+    throw new Error("S3_PUBLIC_BASE_URL must use HTTPS.");
+  }
+
+  if (values.endpoint) {
+    const endpointUrl = new URL(values.endpoint);
+    if (
+      endpointUrl.protocol !== "https:" &&
+      !(endpointUrl.protocol === "http:" && !isProduction)
+    ) {
+      throw new Error("S3_ENDPOINT must use HTTPS outside development.");
+    }
+  }
+
+  return {
+    region: values.region,
+    bucket: values.bucket,
+    accessKeyId: values.accessKeyId,
+    secretAccessKey: values.secretAccessKey,
+    publicBaseUrl: values.publicBaseUrl.replace(/\/+$/, ""),
+    ...(values.endpoint ? { endpoint: values.endpoint } : {}),
+  };
+}
+
 export function loadConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): ApiConfig {
@@ -120,5 +180,6 @@ export function loadConfig(
       environment.PHONE_OTP_MODE,
       isProduction,
     ),
+    imageStorage: parseImageStorage(environment, isProduction),
   };
 }

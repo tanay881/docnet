@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
+import { LocationIndicator } from "@/components/location-indicator";
+import { PatientNavigation } from "@/components/patient-navigation";
 import { useEffect, useState } from "react";
 import {
   fetchDiagnosticCentres,
@@ -33,13 +34,13 @@ function CentreBrand() {
 function CentreCard({ centre }: { centre: DirectoryCentre }) {
   return (
     <article className="directory-centre-card">
-      <Image
+      <div
         className="directory-centre-image"
-        src="/diagnostic-centre.svg"
-        alt="Illustration of a diagnostic centre"
-        width={960}
-        height={480}
-        sizes="(max-width: 760px) 100vw, (max-width: 1000px) 50vw, 33vw"
+        role="img"
+        aria-label={`Photo of ${centre.name}`}
+        style={{
+          backgroundImage: `url("${centre.imageUrl ?? "/diagnostic-centre.svg"}")`,
+        }}
       />
       <div className="directory-centre-card-heading">
         <span className="directory-centre-icon" aria-hidden="true">
@@ -105,14 +106,17 @@ export default function CentresPage() {
       </div>
       <header className="site-header">
         <div className="header-inner">
-          <CentreBrand />
-          <nav className="main-nav" aria-label="Main navigation">
+          <div className="header-brand-location">
+            <CentreBrand />
+            <LocationIndicator />
+          </div>
+          <PatientNavigation>
             <Link href="/doctors">Find a doctor</Link>
             <Link href="/centres" className="nav-active">
               Diagnostic centres
             </Link>
             <Link href="/#how-it-works">How it works</Link>
-          </nav>
+          </PatientNavigation>
           <Link className="button header-button" href="/doctors">
             Find a doctor
           </Link>

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import Image from "next/image";
 import { use, useEffect, useMemo, useState } from "react";
+import { LocationIndicator } from "@/components/location-indicator";
+import { PatientNavigation } from "@/components/patient-navigation";
 import {
   DirectoryRequestError,
   fetchDiagnosticCentre,
@@ -83,14 +85,17 @@ export default function CentreProfile({ params }: CentrePageProps) {
       </div>
       <header className="site-header">
         <div className="header-inner">
-          <CentreBrand />
-          <nav className="main-nav" aria-label="Main navigation">
+          <div className="header-brand-location">
+            <CentreBrand />
+            <LocationIndicator />
+          </div>
+          <PatientNavigation>
             <Link href="/doctors">Find a doctor</Link>
             <Link href="/centres" className="nav-active">
               Diagnostic centres
             </Link>
             <Link href="/#how-it-works">How it works</Link>
-          </nav>
+          </PatientNavigation>
           <Link className="button header-button" href="/centres">
             All centres
           </Link>
@@ -121,14 +126,23 @@ export default function CentreProfile({ params }: CentrePageProps) {
         {centre && (
           <>
             <section className="centre-profile-hero">
-              <Image
-                className="centre-profile-image"
-                src="/diagnostic-centre.svg"
-                alt="Illustration of a diagnostic centre"
-                width={960}
-                height={640}
-                sizes="(max-width: 760px) 100vw, 280px"
-              />
+              {centre.imageUrl ? (
+                <div
+                  className="centre-profile-image"
+                  role="img"
+                  aria-label={`Photo of ${centre.name}`}
+                  style={{ backgroundImage: `url("${centre.imageUrl}")` }}
+                />
+              ) : (
+                <Image
+                  className="centre-profile-image"
+                  src="/diagnostic-centre.svg"
+                  alt="Illustration of a diagnostic centre"
+                  width={960}
+                  height={640}
+                  sizes="(max-width: 760px) 100vw, 280px"
+                />
+              )}
               <div>
                 <span
                   className={`profile-listing-badge ${centre.isDemo ? "sample" : ""}`}
@@ -239,10 +253,52 @@ export default function CentreProfile({ params }: CentrePageProps) {
                 </div>
               ) : (
                 <p className="profile-empty-centres">
-                  No doctors match that search. Try another name or speciality.
+                  {centre.doctors.length === 0
+                    ? "No doctors are listed at this centre yet. Please check back soon."
+                    : "No doctors match that search. Try another name or speciality."}
                 </p>
               )}
             </section>
+
+            {centre.services.length > 0 && (
+              <section className="profile-section centre-services-section">
+                <div className="profile-section-heading">
+                  <p className="section-kicker">TESTS AND TREATMENTS</p>
+                  <h2>Diagnostic services</h2>
+                  <p>
+                    Services listed by this centre. Contact the centre to
+                    confirm availability and pricing.
+                  </p>
+                </div>
+                <div className="centre-service-grid">
+                  {centre.services.map((service) => (
+                    <article className="centre-service-card" key={service.id}>
+                      {service.imageUrl && (
+                        <div
+                          className="centre-service-image"
+                          role="img"
+                          aria-label={service.name}
+                          style={{
+                            backgroundImage: `url("${service.imageUrl}")`,
+                          }}
+                        />
+                      )}
+                      <h3>{service.name}</h3>
+                      <p>
+                        {service.description ?? "Description not provided"}
+                      </p>
+                      <strong>
+                        {service.pricePaise === null
+                          ? "Price not provided"
+                          : `₹${new Intl.NumberFormat("en-IN").format(
+                              service.pricePaise / 100,
+                            )}`}
+                      </strong>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
 
             <p className="profile-booking-note">
               DocNet has not confirmed the doctors, listed qualifications,

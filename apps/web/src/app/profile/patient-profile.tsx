@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { LocationIndicator } from "@/components/location-indicator";
+import { ResponsiveNavigation } from "@/components/responsive-navigation";
 import {
   loadPatientSession,
   signOutPatient,
@@ -55,22 +57,37 @@ export default function PatientProfile() {
     <main className="account-page">
       <header className="site-header">
         <div className="header-inner">
-          <Link className="brand" href="/" aria-label="DocNet home">
-            <span className="brand-mark" aria-hidden="true">
-              <span />
-              <span />
-            </span>
-            <span>
-              doc<span>net</span>
-            </span>
-          </Link>
-          <nav className="main-nav" aria-label="Main navigation">
+          <div className="header-brand-location">
+            <Link className="brand" href="/" aria-label="DocNet home">
+              <span className="brand-mark" aria-hidden="true">
+                <span />
+                <span />
+              </span>
+              <span>
+                doc<span>net</span>
+              </span>
+            </Link>
+            <LocationIndicator />
+          </div>
+          <ResponsiveNavigation
+            mobileActions={
+              patient && (
+                <button
+                  className="mobile-logout-button"
+                  onClick={() => void handleSignOut()}
+                  type="button"
+                >
+                  Log out
+                </button>
+              )
+            }
+          >
             <Link href="/doctors">Find a doctor</Link>
             <Link href="/centres">Diagnostic centres</Link>
-          </nav>
+          </ResponsiveNavigation>
           {patient && (
             <button
-              className="sign-in account-signout"
+              className="sign-in account-signout desktop-account-signout"
               onClick={() => void handleSignOut()}
               type="button"
             >

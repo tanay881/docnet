@@ -14,6 +14,7 @@ import {
 import type { createDatabase } from "../db/client.js";
 import {
   diagnosticCentres,
+  diagnosticCentreServices,
   doctorCentres,
   doctors,
   doctorSpecialties,
@@ -422,6 +423,7 @@ export async function getDiagnosticCentre(db: Database, centreId: string) {
       name: diagnosticCentres.name,
       address: diagnosticCentres.address,
       phoneNumbers: diagnosticCentres.phoneNumbers,
+      imageUrl: diagnosticCentres.imageUrl,
       sourceNote: diagnosticCentres.sourceNote,
       isDemo: diagnosticCentres.isDemo,
       location: {
@@ -439,20 +441,6 @@ export async function getDiagnosticCentre(db: Database, centreId: string) {
       and(
         eq(diagnosticCentres.id, centreId),
         eq(diagnosticCentres.isActive, true),
-        exists(
-          db
-            .select({ value: sql`1` })
-            .from(doctorCentres)
-            .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
-            .where(
-              and(
-                eq(doctorCentres.centreId, diagnosticCentres.id),
-                eq(doctorCentres.isActive, true),
-                eq(doctors.isPublished, true),
-                visibleProviderFilter(),
-              ),
-            ),
-        ),
       ),
     )
     .limit(1);
@@ -464,8 +452,24 @@ export async function getDiagnosticCentre(db: Database, centreId: string) {
     limit: 100,
     offset: 0,
   });
+  const services = await db
+    .select({
+      id: diagnosticCentreServices.id,
+      name: diagnosticCentreServices.name,
+      description: diagnosticCentreServices.description,
+      pricePaise: diagnosticCentreServices.pricePaise,
+      imageUrl: diagnosticCentreServices.imageUrl,
+    })
+    .from(diagnosticCentreServices)
+    .where(
+      and(
+        eq(diagnosticCentreServices.centreId, centreId),
+        eq(diagnosticCentreServices.isActive, true),
+      ),
+    )
+    .orderBy(asc(diagnosticCentreServices.name));
 
-  return { ...centre, doctors: doctorResult.data };
+  return { ...centre, doctors: doctorResult.data, services };
 }
 
 export async function listSpecialties(db: Database) {
@@ -528,23 +532,7 @@ export async function listDiagnosticCentres(
   db: Database,
   pagination: { limit: number; offset: number },
 ) {
-  const visibleCentre = and(
-    eq(diagnosticCentres.isActive, true),
-    exists(
-      db
-        .select({ value: sql`1` })
-        .from(doctorCentres)
-        .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
-        .where(
-          and(
-            eq(doctorCentres.centreId, diagnosticCentres.id),
-            eq(doctorCentres.isActive, true),
-            eq(doctors.isPublished, true),
-            visibleProviderFilter(),
-          ),
-        ),
-    ),
-  );
+  const visibleCentre = eq(diagnosticCentres.isActive, true);
   const [centres, countRows] = await Promise.all([
     db
       .select({
@@ -552,6 +540,7 @@ export async function listDiagnosticCentres(
         name: diagnosticCentres.name,
         address: diagnosticCentres.address,
         phoneNumbers: diagnosticCentres.phoneNumbers,
+        imageUrl: diagnosticCentres.imageUrl,
         sourceNote: diagnosticCentres.sourceNote,
         isDemo: diagnosticCentres.isDemo,
         doctorCount: countDistinct(doctors.id),
@@ -566,21 +555,22 @@ export async function listDiagnosticCentres(
       })
       .from(diagnosticCentres)
       .innerJoin(locations, eq(diagnosticCentres.locationId, locations.id))
-      .innerJoin(
+      .leftJoin(
         doctorCentres,
         and(
           eq(diagnosticCentres.id, doctorCentres.centreId),
           eq(doctorCentres.isActive, true),
         ),
       )
-      .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
-      .where(
+      .leftJoin(
+        doctors,
         and(
-          visibleCentre,
+          eq(doctorCentres.doctorId, doctors.id),
           eq(doctors.isPublished, true),
           visibleProviderFilter(),
         ),
       )
+      .where(visibleCentre)
       .groupBy(diagnosticCentres.id, locations.id)
       .orderBy(asc(diagnosticCentres.name))
       .limit(pagination.limit)

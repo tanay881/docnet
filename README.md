@@ -135,6 +135,63 @@ are single-use, and have attempt and resend limits. Mutating auth requests
 require a configured `Origin`. Email verification and account recovery are not
 implemented yet, so email accounts report `emailVerified: false`.
 
+## Diagnostic centre partner portal
+
+- `/partner` lets a centre request access to an existing listed centre, submit a
+  new centre for review, or sign in. New centres and partner accounts are
+  unpublished/pending until DocNet separately approves the centre listing and
+  partner access.
+- `/partner/dashboard` manages company contact details and centre photos,
+  partner-created doctor listings with qualifications, speciality, consultation
+  fees and timings, and diagnostic services with descriptions, prices and
+  images.
+- Partner profile, doctor, and service changes are saved but remain unpublished
+  until reviewed. Editing an active centre or a partner-created doctor hides
+  that listing while it is under review. Existing demo doctor records are
+  read-only in the partner portal.
+- `/doctor` provides a separate doctor registration and sign-in experience;
+  `/doctor/dashboard` lets doctors manage their name, speciality, qualifications,
+  experience, and profile photo. Profiles require DocNet approval before
+  publication. Doctors can create a profile before connecting to a centre, but
+  a participating diagnostic-centre connection is required before they can
+  appear in centre-based doctor discovery and bookings. Centre connection
+  management for doctor accounts is not available in the portal yet.
+- `/admin` is the restricted super-admin console. It provides separate queues
+  for partner access, centre profile changes, doctors, and diagnostic services.
+  Doctor submissions from both centre partners and standalone doctor accounts
+  appear in the doctor queue. Approvals publish reviewed centre/doctor/service
+  listings and update doctor account status; rejections keep them unpublished.
+  Verify partner identity and submitted provider credentials before deciding.
+- Admin accounts cannot be created through the website. After applying database
+  migrations, create an admin in an interactive terminal from the repository
+  root. The password prompt does not echo the password:
+
+```sh
+npm run db:migrate
+npm run admin:create
+```
+
+Enter an admin email, display name, and a password of at least 12 characters.
+Then open `http://localhost:3001/admin` and sign in. Admin sessions use a
+separate, HTTP-only cookie and expire after eight hours. Keep admin credentials
+private and only provision trusted operators.
+
+Image uploads use the API to write JPEG, PNG, and WebP files (up to 5 MB) to an
+S3-compatible bucket. Configure these variables in `apps/api/.env`; keep the
+access key restricted to writing objects in the configured bucket and serve
+images through a public bucket policy or CDN:
+
+| Variable | Purpose |
+| --- | --- |
+| `S3_REGION` | Bucket region |
+| `S3_BUCKET` | Bucket name |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Server-side upload credentials |
+| `S3_PUBLIC_BASE_URL` | HTTPS base URL used to display uploaded images |
+| `S3_ENDPOINT` | Optional S3-compatible endpoint, such as R2 or MinIO |
+
+Leave all S3 variables empty to disable uploads. Partner sign-in and text
+listing management remain available without image storage.
+
 ## Database changes
 
 Edit `apps/api/src/db/schema.ts`, then generate and apply a migration:
@@ -168,6 +225,10 @@ npm run test:auth
 | `DATABASE_URL` | API and migrations | PostgreSQL connection URL |
 | `AUTH_SECRET` | API | At least 32 random bytes for hashing phone OTP codes |
 | `PHONE_OTP_MODE` | API | `development` simulator or `disabled`; production requires `disabled` |
+| `S3_REGION`, `S3_BUCKET` | API | S3-compatible image destination |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | API | Restricted server-side image upload credentials |
+| `S3_PUBLIC_BASE_URL` | API | HTTPS base URL for uploaded images |
+| `S3_ENDPOINT` | API | Optional S3-compatible endpoint |
 | `DOCNET_API_URL` | Web | Internal API target for the same-origin proxy |
 | `DOCNET_ALLOW_DEMO_DATA` | Demo seed only | Must be `true` to seed sample records |
 

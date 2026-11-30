@@ -22,6 +22,27 @@
       "when": 1793512611105,
       "tag": "0002_fast_black_panther",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793524842133,
+      "tag": "0003_partner_dashboard",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793526930050,
+      "tag": "0004_brown_captain_britain",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793536711744,
+      "tag": "0005_daffy_hairball",
+      "breakpoints": true
     }
   ]
 }

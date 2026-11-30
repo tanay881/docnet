@@ -62,7 +62,11 @@ export const diagnosticCentres = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    imageUrl: text("image_url"),
     sourceNote: text("source_note"),
+    reviewStatus: varchar("review_status", { length: 20 })
+      .notNull()
+      .default("approved"),
     locationId: uuid("location_id")
       .notNull()
       .references(() => locations.id, { onDelete: "restrict" }),
@@ -76,6 +80,84 @@ export const diagnosticCentres = pgTable(
       table.locationId,
       table.isActive,
     ),
+    check(
+      "diagnostic_centres_review_status_valid",
+      sql`${table.reviewStatus} in ('pending', 'approved', 'rejected')`,
+    ),
+  ],
+);
+
+export const partnerAccounts = pgTable(
+  "partner_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    centreId: uuid("centre_id")
+      .notNull()
+      .references(() => diagnosticCentres.id, { onDelete: "cascade" }),
+    fullName: varchar("full_name", { length: 120 }).notNull(),
+    email: varchar("email", { length: 254 }).notNull(),
+    passwordHash: text("password_hash").notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("pending"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("partner_accounts_email_unique").on(table.email),
+    index("partner_accounts_centre_status_idx").on(
+      table.centreId,
+      table.status,
+    ),
+    check(
+      "partner_accounts_status_valid",
+      sql`${table.status} in ('pending', 'approved', 'rejected')`,
+    ),
+  ],
+);
+
+export const partnerSessions = pgTable(
+  "partner_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    partnerAccountId: uuid("partner_account_id")
+      .notNull()
+      .references(() => partnerAccounts.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("partner_sessions_token_hash_unique").on(table.tokenHash),
+    index("partner_sessions_account_id_idx").on(table.partnerAccountId),
+    index("partner_sessions_expires_at_idx").on(table.expiresAt),
+  ],
+);
+
+export const adminAccounts = pgTable(
+  "admin_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    fullName: varchar("full_name", { length: 120 }).notNull(),
+    email: varchar("email", { length: 254 }).notNull(),
+    passwordHash: text("password_hash").notNull(),
+    ...timestamps,
+  },
+  (table) => [uniqueIndex("admin_accounts_email_unique").on(table.email)],
+);
+
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    adminAccountId: uuid("admin_account_id")
+      .notNull()
+      .references(() => adminAccounts.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("admin_sessions_token_hash_unique").on(table.tokenHash),
+    index("admin_sessions_account_id_idx").on(table.adminAccountId),
+    index("admin_sessions_expires_at_idx").on(table.expiresAt),
   ],
 );
 
@@ -87,9 +169,16 @@ export const doctors = pgTable(
     qualification: varchar("qualification", { length: 240 }),
     experienceYears: integer("experience_years"),
     imageUrl: text("image_url"),
+    createdByPartnerAccountId: uuid("created_by_partner_account_id").references(
+      () => partnerAccounts.id,
+      { onDelete: "set null" },
+    ),
     isPublished: boolean("is_published").notNull().default(false),
     isVerified: boolean("is_verified").notNull().default(false),
     isDemo: boolean("is_demo").notNull().default(false),
+    reviewStatus: varchar("review_status", { length: 20 })
+      .notNull()
+      .default("approved"),
     ...timestamps,
   },
   (table) => [
@@ -97,6 +186,84 @@ export const doctors = pgTable(
     check(
       "doctors_experience_years_nonnegative",
       sql`${table.experienceYears} >= 0`,
+    ),
+    check(
+      "doctors_review_status_valid",
+      sql`${table.reviewStatus} in ('pending', 'approved', 'rejected')`,
+    ),
+  ],
+);
+
+export const doctorAccounts = pgTable(
+  "doctor_accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    doctorId: uuid("doctor_id").references(() => doctors.id, {
+      onDelete: "cascade",
+    }),
+    fullName: varchar("full_name", { length: 120 }).notNull(),
+    email: varchar("email", { length: 254 }).notNull(),
+    passwordHash: text("password_hash").notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("pending"),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("doctor_accounts_doctor_id_unique").on(table.doctorId),
+    uniqueIndex("doctor_accounts_email_unique").on(table.email),
+    check(
+      "doctor_accounts_status_valid",
+      sql`${table.status} in ('pending', 'approved', 'rejected')`,
+    ),
+  ],
+);
+
+export const doctorSessions = pgTable(
+  "doctor_sessions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    doctorAccountId: uuid("doctor_account_id")
+      .notNull()
+      .references(() => doctorAccounts.id, { onDelete: "cascade" }),
+    tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("doctor_sessions_token_hash_unique").on(table.tokenHash),
+    index("doctor_sessions_account_id_idx").on(table.doctorAccountId),
+    index("doctor_sessions_expires_at_idx").on(table.expiresAt),
+  ],
+);
+
+export const diagnosticCentreServices = pgTable(
+  "diagnostic_centre_services",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    centreId: uuid("centre_id")
+      .notNull()
+      .references(() => diagnosticCentres.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 160 }).notNull(),
+    description: varchar("description", { length: 500 }),
+    pricePaise: integer("price_paise"),
+    imageUrl: text("image_url"),
+    isActive: boolean("is_active").notNull().default(false),
+    reviewStatus: varchar("review_status", { length: 20 })
+      .notNull()
+      .default("pending"),
+    ...timestamps,
+  },
+  (table) => [
+    index("diagnostic_centre_services_centre_active_idx").on(
+      table.centreId,
+      table.isActive,
+    ),
+    check(
+      "diagnostic_centre_services_price_nonnegative",
+      sql`${table.pricePaise} >= 0`,
+    ),
+    check(
+      "diagnostic_centre_services_review_status_valid",
+      sql`${table.reviewStatus} in ('pending', 'approved', 'rejected')`,
     ),
   ],
 );

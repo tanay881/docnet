@@ -21,6 +21,7 @@ export type DirectoryCentre = {
   name: string;
   address: string;
   phoneNumbers: string[];
+  imageUrl: string | null;
   sourceNote: string | null;
   isDemo: boolean;
   doctorCount: number;
@@ -41,6 +42,13 @@ export type DirectoryDoctor = {
 
 export type DirectoryCentreDetail = DirectoryCentre & {
   doctors: DirectoryDoctor[];
+  services: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    pricePaise: number | null;
+    imageUrl: string | null;
+  }>;
 };
 
 export type DirectoryCentreResponse = {
@@ -158,4 +166,8 @@ export function fetchSpecialties(signal: AbortSignal) {
 
 export function fetchLocations(signal: AbortSignal) {
   return requestJson<DirectoryLocation[]>("/api/locations", signal);
+}
+
+export function fetchPartnerLocations(signal: AbortSignal) {
+  return requestJson<DirectoryLocation[]>("/api/partner/locations", signal);
 }

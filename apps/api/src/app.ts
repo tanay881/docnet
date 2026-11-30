@@ -1,7 +1,11 @@
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
+import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
+import { registerAdminRoutes } from "./admin/routes.js";
 import { registerAuthRoutes } from "./auth/routes.js";
+import { registerDoctorRoutes } from "./doctor/routes.js";
+import { registerPartnerRoutes } from "./partner/routes.js";
 import { loadConfig, type ApiConfig } from "./config.js";
 import {
   createConfiguredDatabase,
@@ -53,6 +57,13 @@ export function createApp(
     credentials: true,
   });
   app.register(rateLimit, { global: false });
+  app.register(multipart, {
+    limits: {
+      fileSize: 5 * 1024 * 1024,
+      files: 1,
+      parts: 2,
+    },
+  });
 
   app.addHook("onClose", async () => {
     await database.pool.end();
@@ -173,6 +184,9 @@ export function createApp(
   );
 
   registerAuthRoutes(app, config, database);
+  registerDoctorRoutes(app, config, database);
+  registerPartnerRoutes(app, config, database);
+  registerAdminRoutes(app, config, database);
 
   return app;
 }

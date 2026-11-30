@@ -8,8 +8,9 @@ import {
   type FormEvent,
 } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { AuthDialog } from "@/components/auth-dialog";
+import { LocationIndicator } from "@/components/location-indicator";
+import { ResponsiveNavigation } from "@/components/responsive-navigation";
 import doctorCarouselStyles from "./doctor-carousel.module.css";
 import {
   loadPatientSession,
@@ -212,13 +213,13 @@ function DoctorCard({
 function DiagnosticCentreCard({ centre }: { centre: DirectoryCentre }) {
   return (
     <article className="directory-centre-card">
-      <Image
+      <div
         className="directory-centre-image"
-        src="/diagnostic-centre.svg"
-        alt="Illustration of a diagnostic centre"
-        width={960}
-        height={480}
-        sizes="(max-width: 760px) 100vw, (max-width: 1000px) 50vw, 33vw"
+        role="img"
+        aria-label={`Photo of ${centre.name}`}
+        style={{
+          backgroundImage: `url("${centre.imageUrl ?? "/diagnostic-centre.svg"}")`,
+        }}
       />
       <div className="directory-centre-card-heading">
         <span className="directory-centre-icon" aria-hidden="true">
@@ -450,14 +451,44 @@ export default function Home() {
       </div>
       <header className="site-header">
         <div className="header-inner">
-          <Logo />
-          <nav className="main-nav" aria-label="Main navigation">
+          <div className="header-brand-location">
+            <Logo />
+            <LocationIndicator />
+          </div>
+          <ResponsiveNavigation
+            mobileActions={
+              patient ? (
+                <>
+                  <Link className="mobile-profile-link" href="/profile">
+                    My profile
+                  </Link>
+                  <button
+                    className="mobile-logout-button"
+                    onClick={() => void handleSignOut()}
+                    type="button"
+                  >
+                    Log out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => openAuthDialog("login")}
+                    type="button"
+                  >
+                    Log in
+                  </button>
+                  <Link href="/signup">Sign up</Link>
+                </>
+              )
+            }
+          >
             <Link className="nav-active" href="/doctors">
               Find a doctor
             </Link>
             <Link href="/centres">Diagnostic centres</Link>
             <Link href="/#how-it-works">How it works</Link>
-          </nav>
+          </ResponsiveNavigation>
           <div className="header-actions">
             {patient ? (
               <>
@@ -864,9 +895,9 @@ export default function Home() {
             centre.
           </p>
         </div>
-        <a className="button centre-button" href="mailto:hello@docnet.in">
-          Partner with DocNet <Icon name="arrow" size={16} />
-        </a>
+        <Link className="button centre-button" href="/partner">
+          Open partner dashboard <Icon name="arrow" size={16} />
+        </Link>
       </section>
 
       <footer className="site-footer">
@@ -879,6 +910,7 @@ export default function Home() {
             <Link href="/doctors">Find a doctor</Link>
             <Link href="/centres">Diagnostic centres</Link>
             <Link href="/#how-it-works">How it works</Link>
+            <Link href="/doctor">Doctor portal</Link>
             <Link href="/#for-centres">For diagnostic centres</Link>
           </div>
           <Link className="footer-location" href="/doctors">

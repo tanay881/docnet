@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
+import { LocationIndicator } from "@/components/location-indicator";
+import { PatientNavigation } from "@/components/patient-navigation";
 import {
   DirectoryRequestError,
   fetchDoctor,
@@ -83,14 +85,17 @@ export default function DoctorProfile({ params }: DoctorPageProps) {
       </div>
       <header className="site-header">
         <div className="header-inner">
-          <DoctorBrand />
-          <nav className="main-nav" aria-label="Main navigation">
+          <div className="header-brand-location">
+            <DoctorBrand />
+            <LocationIndicator />
+          </div>
+          <PatientNavigation>
             <Link href="/doctors" className="nav-active">
               Find a doctor
             </Link>
             <Link href="/centres">Diagnostic centres            </Link>
             <Link href="/#how-it-works">How it works</Link>
-          </nav>
+          </PatientNavigation>
           <Link className="button header-button" href="/doctors">
             Browse doctors
           </Link>

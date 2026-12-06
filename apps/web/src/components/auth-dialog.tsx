@@ -7,7 +7,7 @@ import {
   signUpWithEmail,
   verifyPhoneCode,
   type PatientAccount,
-} from "@/lib/auth";
+} from "@/services/auth";
 
 type AuthMethod = "email" | "phone";
 type AuthMode = "login" | "signup";

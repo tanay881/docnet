@@ -7,6 +7,23 @@ export type DirectoryLocation = {
   state: string;
 };
 
+export const centreOpeningDays = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+export type CentreOpeningHours = Record<
+  (typeof centreOpeningDays)[number],
+  | { status: "unknown" }
+  | { status: "closed" }
+  | { status: "open"; opensAt: string; closesAt: string }
+>;
+
 export type DoctorCentre = {
   id: string;
   name: string;
@@ -14,12 +31,18 @@ export type DoctorCentre = {
   location: DirectoryLocation;
   consultationFeePaise: number | null;
   timings: string | null;
+  availableDays: string[];
+  startTime: string | null;
+  endTime: string | null;
+  slotDurationMinutes: number | null;
+  consultationMode: string | null;
 };
 
 export type DirectoryCentre = {
   id: string;
   name: string;
   address: string;
+  openingHours: CentreOpeningHours;
   phoneNumbers: string[];
   imageUrl: string | null;
   sourceNote: string | null;

@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { createApp } from "./app.js";
-import { loadConfig } from "./config.js";
+import { loadConfig } from "./config/config.js";
 
 const config = loadConfig();
 const app = createApp(config);

@@ -25,6 +25,42 @@ export type DoctorProfileInput = {
   imageUrl: string | null;
 };
 
+export type DoctorPartnerCentre = {
+  id: string;
+  name: string;
+  address: string;
+  locationName: string;
+  city: string;
+  associationStatus: string | null;
+};
+
+export type DoctorPartnerAssociation = {
+  centreId: string;
+  centreName: string;
+  address: string;
+  locationName: string;
+  city: string;
+  associationStatus: string;
+  initiatedBy: "doctor" | "partner";
+  consultationFeePaise: number | null;
+  availableDays: string[];
+  startTime: string | null;
+  endTime: string | null;
+  slotDurationMinutes: number | null;
+  consultationMode: string | null;
+  message: string | null;
+  proposalStatus: string | null;
+  proposedFeePaise: number | null;
+  proposedAvailableDays: string[];
+  proposedStartTime: string | null;
+  proposedEndTime: string | null;
+  proposedSlotDurationMinutes: number | null;
+  proposedConsultationMode: string | null;
+  proposedMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export class DoctorRequestError extends Error {
   constructor(
     message: string,
@@ -95,6 +131,45 @@ export function saveDoctorProfile(input: DoctorProfileInput) {
   return requestDoctor<{ doctorId: string; status: string }>(
     "/api/doctor/profile",
     { method: "PUT", body: input },
+  );
+}
+
+export function searchDoctorPartners(filters: {
+  query: string;
+  offset: number;
+  limit: number;
+}) {
+  const params = new URLSearchParams({
+    limit: String(filters.limit),
+    offset: String(filters.offset),
+  });
+  if (filters.query) params.set("q", filters.query);
+  return requestDoctor<{
+    data: DoctorPartnerCentre[];
+    pagination: { limit: number; offset: number; hasMore: boolean };
+  }>(`/api/doctor/partners?${params}`);
+}
+
+export function loadDoctorPartnerRequests() {
+  return requestDoctor<DoctorPartnerAssociation[]>(
+    "/api/doctor/partner-requests",
+  );
+}
+
+export function requestDoctorPartner(centreId: string, message: string) {
+  return requestDoctor<{ status: string }>("/api/doctor/partner-requests", {
+    body: { centreId, message: message.trim() || null },
+  });
+}
+
+export function decideDoctorPartnerRequest(
+  centreId: string,
+  decision: "approve" | "reject",
+  reason: string,
+) {
+  return requestDoctor<{ status: string }>(
+    `/api/doctor/partner-requests/${encodeURIComponent(centreId)}/decision`,
+    { method: "POST", body: { decision, reason: reason.trim() || null } },
   );
 }
 

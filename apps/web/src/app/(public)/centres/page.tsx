@@ -8,7 +8,7 @@ import {
   fetchDiagnosticCentres,
   type DirectoryCentre,
   type DirectoryCentreResponse,
-} from "@/lib/directory";
+} from "@/services/directory";
 
 const pageSize = 12;
 
@@ -117,9 +117,6 @@ export default function CentresPage() {
             </Link>
             <Link href="/#how-it-works">How it works</Link>
           </PatientNavigation>
-          <Link className="button header-button" href="/doctors">
-            Find a doctor
-          </Link>
         </div>
       </header>
 

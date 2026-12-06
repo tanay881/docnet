@@ -2,11 +2,12 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
-import { registerAdminRoutes } from "./admin/routes.js";
-import { registerAuthRoutes } from "./auth/routes.js";
-import { registerDoctorRoutes } from "./doctor/routes.js";
-import { registerPartnerRoutes } from "./partner/routes.js";
-import { loadConfig, type ApiConfig } from "./config.js";
+import { registerAdminRoutes } from "./modules/admin/routes.js";
+import { registerAppointmentRoutes } from "./modules/appointments/routes.js";
+import { registerAuthRoutes } from "./modules/auth/routes.js";
+import { registerDoctorRoutes } from "./modules/doctors/routes.js";
+import { registerPartnerRoutes } from "./modules/partners/routes.js";
+import { loadConfig, type ApiConfig } from "./config/config.js";
 import {
   createConfiguredDatabase,
   type createDatabase,
@@ -18,7 +19,7 @@ import {
   listLocations,
   listSpecialties,
   searchDoctors,
-} from "./directory/queries.js";
+} from "./modules/directory/queries.js";
 
 type DatabaseResources = ReturnType<typeof createDatabase>;
 
@@ -184,6 +185,7 @@ export function createApp(
   );
 
   registerAuthRoutes(app, config, database);
+  registerAppointmentRoutes(app, config, database);
   registerDoctorRoutes(app, config, database);
   registerPartnerRoutes(app, config, database);
   registerAdminRoutes(app, config, database);

@@ -8,7 +8,7 @@ import {
   loadPatientSession,
   signOutPatient,
   type PatientAccount,
-} from "@/lib/auth";
+} from "@/services/auth";
 
 export function PatientNavigation({ children }: { children: ReactNode }) {
   const [patient, setPatient] = useState<PatientAccount | null>(null);

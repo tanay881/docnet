@@ -1,3 +1,5 @@
+import type { CentreOpeningHours } from "./directory";
+
 export type PartnerAccount = {
   id: string;
   centreId: string;
@@ -7,10 +9,13 @@ export type PartnerAccount = {
   centreName: string;
 };
 
+export type { CentreOpeningHours } from "./directory";
+
 export type PartnerCentre = {
   id: string;
   name: string;
   address: string;
+  openingHours: CentreOpeningHours;
   phoneNumbers: string[];
   imageUrl: string | null;
   isActive: boolean;
@@ -31,6 +36,51 @@ export type PartnerDoctor = {
   consultationFeePaise: number | null;
   timings: string | null;
   centreActive: boolean;
+  associationStatus: string;
+  availableDays: string[];
+  startTime: string | null;
+  endTime: string | null;
+  slotDurationMinutes: number | null;
+  consultationMode: string | null;
+  specialties: Array<{ id: string; name: string }>;
+};
+
+export type PartnerDoctorSearchResult = {
+  id: string;
+  name: string;
+  qualification: string | null;
+  experienceYears: number | null;
+  imageUrl: string | null;
+  associationStatus: string | null;
+  specialties: Array<{ id: string; name: string }>;
+};
+
+export type PartnerDoctorAssociation = {
+  doctorId: string;
+  name: string;
+  qualification: string | null;
+  experienceYears: number | null;
+  imageUrl: string | null;
+  isVerified: boolean;
+  associationStatus: string;
+  initiatedBy: "doctor" | "partner";
+  consultationFeePaise: number | null;
+  availableDays: string[];
+  startTime: string | null;
+  endTime: string | null;
+  slotDurationMinutes: number | null;
+  consultationMode: string | null;
+  message: string | null;
+  proposalStatus: string | null;
+  proposedFeePaise: number | null;
+  proposedAvailableDays: string[];
+  proposedStartTime: string | null;
+  proposedEndTime: string | null;
+  proposedSlotDurationMinutes: number | null;
+  proposedConsultationMode: string | null;
+  proposedMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
   specialties: Array<{ id: string; name: string }>;
 };
 
@@ -51,14 +101,14 @@ export type PartnerDashboard = {
   services: PartnerService[];
 };
 
-export type PartnerDoctorInput = {
-  name: string;
-  specialty: string;
-  qualification: string | null;
-  experienceYears: number | null;
-  imageUrl: string | null;
-  consultationFeePaise: number | null;
-  timings: string | null;
+export type AssociationProposalInput = {
+  consultationFeePaise: number;
+  availableDays: string[];
+  startTime: string;
+  endTime: string;
+  slotDurationMinutes: number;
+  consultationMode: "in_clinic" | "online";
+  message: string | null;
 };
 
 export type PartnerServiceInput = {
@@ -152,6 +202,7 @@ export function loadPartnerDashboard() {
 export function updatePartnerCentre(input: {
   name: string;
   address: string;
+  openingHours: CentreOpeningHours;
   phoneNumbers: string[];
   imageUrl: string | null;
 }) {
@@ -161,17 +212,54 @@ export function updatePartnerCentre(input: {
   });
 }
 
-export function createPartnerDoctor(input: PartnerDoctorInput) {
-  return requestPartner<{ doctorId: string; status: string }>(
-    "/api/partner/doctors",
-    { body: input },
+export function searchPartnerDoctors(filters: {
+  query: string;
+  specialty: string;
+  offset: number;
+  limit: number;
+}) {
+  const params = new URLSearchParams({
+    limit: String(filters.limit),
+    offset: String(filters.offset),
+  });
+  if (filters.query) params.set("q", filters.query);
+  if (filters.specialty) params.set("specialty", filters.specialty);
+  return requestPartner<{
+    data: PartnerDoctorSearchResult[];
+    pagination: { limit: number; offset: number; hasMore: boolean };
+  }>(`/api/partner/doctors/search?${params}`);
+}
+
+export function loadPartnerDoctorRequests() {
+  return requestPartner<{
+    incoming: PartnerDoctorAssociation[];
+    sent: PartnerDoctorAssociation[];
+  }>("/api/partner/doctor-requests");
+}
+
+export function sendPartnerDoctorRequest(
+  doctorId: string,
+  proposal: AssociationProposalInput,
+) {
+  return requestPartner<{ status: string }>("/api/partner/doctor-requests", {
+    body: { doctorId, ...proposal },
+  });
+}
+
+export function proposePartnerDoctorTerms(
+  doctorId: string,
+  proposal: AssociationProposalInput,
+) {
+  return requestPartner<{ status: string }>(
+    `/api/partner/doctor-requests/${encodeURIComponent(doctorId)}/proposal`,
+    { method: "PUT", body: proposal },
   );
 }
 
-export function updatePartnerDoctor(id: string, input: PartnerDoctorInput) {
+export function rejectPartnerDoctorRequest(doctorId: string, reason: string) {
   return requestPartner<{ status: string }>(
-    `/api/partner/doctors/${encodeURIComponent(id)}`,
-    { method: "PUT", body: input },
+    `/api/partner/doctor-requests/${encodeURIComponent(doctorId)}/reject`,
+    { body: { reason } },
   );
 }
 

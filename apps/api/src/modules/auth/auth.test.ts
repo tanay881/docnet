@@ -3,31 +3,183 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { eq, or } from "drizzle-orm";
-import { createApp } from "../app.js";
-import { loadConfig } from "../config.js";
-import { createConfiguredDatabase } from "../db/client.js";
-import { hashPassword } from "./service.js";
+import { createApp } from "../../app.js";
+import { loadConfig } from "../../config/config.js";
+import { createConfiguredDatabase } from "../../db/client.js";
+import { isAllowedImageUrl } from "../image-storage.js";
+import {
+  createSessionToken,
+  hashPassword,
+  hashSessionToken,
+} from "./service.js";
 import {
   adminAccounts,
   diagnosticCentreServices,
   diagnosticCentres,
   doctorAccounts,
   doctors,
+  locations,
   partnerAccounts,
+  partnerSessions,
   patients,
   phoneOtpChallenges,
   specialties,
-} from "../db/schema.js";
+} from "../../db/schema.js";
 import {
   getDoctor,
   getDiagnosticCentre,
   listDiagnosticCentres,
 } from "../directory/queries.js";
 
-test("patient email and phone authentication flows", async () => {
+test("image URLs require HTTPS and reject local upload URLs", () => {
+  assert.equal(isAllowedImageUrl("https://images.example.test/photo.png"), true);
+  assert.equal(
+    isAllowedImageUrl("/api/uploads/00000000-0000-4000-8000-000000000000.png"),
+    false,
+  );
+  assert.equal(isAllowedImageUrl("http://images.example.test/photo.png"), false);
+});
+
+test("centre partner saves preserve legacy photos and persist weekly hours", async (t) => {
   const config = loadConfig();
   const database = createConfiguredDatabase(config);
   const app = createApp(config, database);
+  const token = createSessionToken();
+  let centreId: string | null = null;
+
+  await app.ready();
+
+  try {
+    const [location] = await database.db
+      .select({ id: locations.id })
+      .from(locations)
+      .limit(1);
+    if (!location) {
+      t.skip("Seed at least one location to test centre opening hours.");
+      return;
+    }
+
+    const legacyImageUrl = "/api/uploads/legacy-centre-photo.jpg";
+    const [centre] = await database.db
+      .insert(diagnosticCentres)
+      .values({
+        name: `Opening Hours Test ${randomUUID()}`,
+        slug: `opening-hours-${randomUUID()}`,
+        address: "123 Opening Hours Test Road",
+        locationId: location.id,
+        imageUrl: legacyImageUrl,
+        isActive: true,
+        reviewStatus: "approved",
+      })
+      .returning({ id: diagnosticCentres.id });
+    assert.ok(centre);
+    centreId = centre.id;
+
+    const [partner] = await database.db
+      .insert(partnerAccounts)
+      .values({
+        centreId,
+        fullName: "Opening Hours Test Partner",
+        email: `opening-hours-${randomUUID()}@example.test`,
+        passwordHash: await hashPassword("secure test password 123"),
+        status: "approved",
+      })
+      .returning({ id: partnerAccounts.id });
+    assert.ok(partner);
+    await database.db.insert(partnerSessions).values({
+      partnerAccountId: partner.id,
+      tokenHash: hashSessionToken(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+
+    const openingHours = {
+      monday: { status: "open", opensAt: "08:30", closesAt: "17:30" },
+      tuesday: { status: "closed" },
+      wednesday: { status: "unknown" },
+      thursday: { status: "open", opensAt: "09:00", closesAt: "18:00" },
+      friday: { status: "open", opensAt: "09:00", closesAt: "16:00" },
+      saturday: { status: "closed" },
+      sunday: { status: "unknown" },
+    } as const;
+    const headers = {
+      origin:
+        config.webOrigins.find(
+          (origin) => origin === "http://127.0.0.1:3001",
+        ) ?? config.webOrigins[0]!,
+      cookie: `docnet_partner_session=${token}`,
+      "content-type": "application/json",
+    };
+    const update = await app.inject({
+      method: "PUT",
+      url: "/api/partner/centre",
+      headers,
+      payload: {
+        name: "Opening Hours Test Centre",
+        address: "123 Opening Hours Test Road",
+        phoneNumbers: [],
+        imageUrl: legacyImageUrl,
+        openingHours,
+      },
+    });
+    assert.equal(update.statusCode, 200, update.body);
+
+    const [updatedCentre] = await database.db
+      .select({ imageUrl: diagnosticCentres.imageUrl })
+      .from(diagnosticCentres)
+      .where(eq(diagnosticCentres.id, centreId));
+    assert.equal(updatedCentre?.imageUrl, legacyImageUrl);
+
+    const invalidImageUrlUpdate = await app.inject({
+      method: "PUT",
+      url: "/api/partner/centre",
+      headers,
+      payload: {
+        name: "Opening Hours Test Centre",
+        address: "123 Opening Hours Test Road",
+        phoneNumbers: [],
+        imageUrl: "http://example.test/new-photo.jpg",
+        openingHours,
+      },
+    });
+    assert.equal(invalidImageUrlUpdate.statusCode, 400);
+
+    const invalidHoursUpdate = await app.inject({
+      method: "PUT",
+      url: "/api/partner/centre",
+      headers,
+      payload: {
+        name: "Opening Hours Test Centre",
+        address: "123 Opening Hours Test Road",
+        phoneNumbers: [],
+        imageUrl: legacyImageUrl,
+        openingHours: {
+          ...openingHours,
+          monday: { status: "open", opensAt: "17:30", closesAt: "08:30" },
+        },
+      },
+    });
+    assert.equal(invalidHoursUpdate.statusCode, 400);
+
+    await database.db
+      .update(diagnosticCentres)
+      .set({ isActive: true, reviewStatus: "approved" })
+      .where(eq(diagnosticCentres.id, centreId));
+    const publicProfile = await getDiagnosticCentre(database.db, centreId);
+    assert.deepEqual(publicProfile?.openingHours, openingHours);
+  } finally {
+    if (centreId) {
+      await database.db
+        .delete(diagnosticCentres)
+        .where(eq(diagnosticCentres.id, centreId));
+    }
+    await app.close();
+  }
+});
+
+test("patient email and phone authentication flows", async () => {
+  const config = loadConfig();
+  const database = createConfiguredDatabase(config);
+  const app = createApp({ ...config, imageStorage: null }, database);
   const email = `patient-${randomUUID()}@example.test`;
   const phone = `9${Math.floor(100_000_000 + Math.random() * 900_000_000)}`;
   const phoneE164 = `+91${phone}`;
@@ -68,10 +220,16 @@ test("patient email and phone authentication flows", async () => {
     });
     assert.equal(signup.statusCode, 201, signup.body);
     const signupBody = signup.json<{
-      patient: { id: string; email: string; emailVerified: boolean };
+      patient: {
+        id: string;
+        email: string;
+        emailVerified: boolean;
+        imageUrl: string | null;
+      };
     }>();
     assert.equal(signupBody.patient.email, email);
     assert.equal(signupBody.patient.emailVerified, false);
+    assert.equal(signupBody.patient.imageUrl, null);
     assert.doesNotMatch(signup.body, /passwordHash|secure test password/);
 
     const setCookie = signup.headers["set-cookie"];
@@ -92,6 +250,48 @@ test("patient email and phone authentication flows", async () => {
     });
     assert.equal(currentPatient.statusCode, 200, currentPatient.body);
     assert.equal(currentPatient.json().patient.id, signupBody.patient.id);
+    assert.equal(currentPatient.json().patient.imageUrl, null);
+
+    const unauthenticatedImageUpload = await app.inject({
+      method: "POST",
+      url: "/api/auth/images",
+      headers: { origin: config.webOrigins[0]! },
+    });
+    assert.equal(unauthenticatedImageUpload.statusCode, 401);
+
+    const boundary = "DocNetPatientPhotoTest";
+    const imageBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/+WQAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const uploadPayload = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="patient.png"\r\nContent-Type: image/png\r\n\r\n`,
+      ),
+      imageBytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const imageUpload = await app.inject({
+      method: "POST",
+      url: "/api/auth/images",
+      headers: {
+        origin: config.webOrigins[0]!,
+        cookie: sessionCookie,
+        "content-type": `multipart/form-data; boundary=${boundary}`,
+      },
+      payload: uploadPayload,
+    });
+    assert.equal(imageUpload.statusCode, 503, imageUpload.body);
+    assert.deepEqual(imageUpload.json(), {
+      error: "S3 image storage is not configured.",
+    });
+
+    const updatedPatient = await app.inject({
+      method: "GET",
+      url: "/api/auth/me",
+      headers: { cookie: sessionCookie },
+    });
+    assert.equal(updatedPatient.json().patient.imageUrl, null);
 
     const wrongPassword = await app.inject({
       method: "POST",

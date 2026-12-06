@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import PartnerDashboard from "../partner-dashboard";
+import PartnerDashboard from "@/features/partners/partner-dashboard";
 
 export const metadata: Metadata = {
   title: "Manage diagnostic services | DocNet Partner",

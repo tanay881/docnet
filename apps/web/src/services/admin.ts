@@ -66,6 +66,111 @@ export type AdminReviewQueues = {
   services: ServiceReview[];
 };
 
+export type AdminDoctorDirectoryEntry = {
+  id: string;
+  name: string;
+  qualification: string | null;
+  experienceYears: number | null;
+  imageUrl: string | null;
+  reviewStatus: string;
+  isPublished: boolean;
+  isVerified: boolean;
+  isDemo: boolean;
+  createdAt: string;
+  accountName: string | null;
+  accountEmail: string | null;
+  accountStatus: string | null;
+  specialties: string[];
+  activeCentreCount: number;
+  totalCentreCount: number;
+  bookingCount: null;
+  centres: Array<{
+    id: string;
+    name: string;
+    location: string;
+    city: string;
+    reviewStatus: string;
+    isCentreActive: boolean;
+    associationStatus: string;
+    isActive: boolean;
+    consultationFeePaise: number | null;
+    timings: string | null;
+    availableDays: string[];
+    startTime: string | null;
+    endTime: string | null;
+    slotDurationMinutes: number | null;
+    consultationMode: string | null;
+  }>;
+};
+
+export type AdminCentreDirectoryEntry = {
+  id: string;
+  name: string;
+  address: string;
+  phoneNumbers: string[];
+  imageUrl: string | null;
+  reviewStatus: string;
+  isActive: boolean;
+  isDemo: boolean;
+  createdAt: string;
+  location: string;
+  city: string;
+  state: string;
+  activeDoctorCount: number;
+  totalDoctorCount: number;
+  activeServiceCount: number;
+  totalServiceCount: number;
+  bookingCount: null;
+  partners: Array<{
+    fullName: string;
+    email: string;
+    status: string;
+  }>;
+  doctors: Array<{
+    id: string;
+    name: string;
+    qualification: string | null;
+    specialties: string[];
+    associationStatus: string;
+    isActive: boolean;
+    consultationFeePaise: number | null;
+    timings: string | null;
+    availableDays: string[];
+    startTime: string | null;
+    endTime: string | null;
+    slotDurationMinutes: number | null;
+    consultationMode: string | null;
+  }>;
+  services: Array<{
+    id: string;
+    name: string;
+    pricePaise: number | null;
+    reviewStatus: string;
+    isActive: boolean;
+  }>;
+};
+
+export type AdminDirectoryServiceEntry = {
+  id: string;
+  centreId: string;
+  name: string;
+  description: string | null;
+  pricePaise: number | null;
+  imageUrl: string | null;
+  reviewStatus: string;
+  isActive: boolean;
+  createdAt: string;
+  centreName: string;
+  location: string;
+  city: string;
+};
+
+export type AdminDirectory = {
+  doctors: AdminDoctorDirectoryEntry[];
+  centres: AdminCentreDirectoryEntry[];
+  services: AdminDirectoryServiceEntry[];
+};
+
 export type ReviewQueueName = keyof AdminReviewQueues;
 
 export class AdminRequestError extends Error {
@@ -120,6 +225,10 @@ export function signOutAdmin() {
 
 export function loadAdminReviews() {
   return requestAdmin<AdminReviewQueues>("/api/admin/reviews");
+}
+
+export function loadAdminDirectory() {
+  return requestAdmin<AdminDirectory>("/api/admin/directory");
 }
 
 export function decideAdminReview(

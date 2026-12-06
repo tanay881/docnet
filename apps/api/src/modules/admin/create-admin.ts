@@ -1,10 +1,10 @@
 import "dotenv/config";
 import { createInterface } from "node:readline";
 import { stdin, stdout } from "node:process";
-import { loadConfig } from "../config.js";
-import { createConfiguredDatabase } from "../db/client.js";
+import { loadConfig } from "../../config/config.js";
+import { createConfiguredDatabase } from "../../db/client.js";
 import { hashPassword, normalizeEmail } from "../auth/service.js";
-import { adminAccounts } from "../db/schema.js";
+import { adminAccounts } from "../../db/schema.js";
 
 function promptLine(question: string): Promise<string> {
   const readline = createInterface({ input: stdin, output: stdout });

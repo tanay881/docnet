@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import CentreProfile from "./centre-profile";
+import CentreProfile from "@/features/diagnostic-centers/centre-profile";
 
 export const metadata: Metadata = {
   title: "Diagnostic centre profile | DocNet",

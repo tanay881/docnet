@@ -1,0 +1,1 @@
+ALTER TABLE "diagnostic_centres" ADD COLUMN "opening_hours" jsonb DEFAULT '{"monday":{"status":"unknown"},"tuesday":{"status":"unknown"},"wednesday":{"status":"unknown"},"thursday":{"status":"unknown"},"friday":{"status":"unknown"},"saturday":{"status":"unknown"},"sunday":{"status":"unknown"}}'::jsonb NOT NULL;

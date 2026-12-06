@@ -1,13 +1,19 @@
 import cookie from "@fastify/cookie";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { ApiConfig } from "../config.js";
-import type { createDatabase } from "../db/client.js";
+import {
+  createImageKey,
+  imageMimeTypes,
+  uploadImage,
+  uploadLimitBytes,
+} from "../image-storage.js";
+import type { ApiConfig } from "../../config/config.js";
+import type { createDatabase } from "../../db/client.js";
 import {
   patientSessions,
   patients,
   phoneOtpChallenges,
-} from "../db/schema.js";
+} from "../../db/schema.js";
 import {
   createSessionToken,
   deletePatientSession,
@@ -112,6 +118,7 @@ function publicPatient(patient: Patient) {
   return {
     id: patient.id,
     fullName: patient.fullName,
+    imageUrl: patient.imageUrl,
     email: patient.email,
     phone: patient.phoneE164,
     emailVerified: patient.emailVerifiedAt !== null,
@@ -164,6 +171,7 @@ export function registerAuthRoutes(
             .returning({
               id: patients.id,
               fullName: patients.fullName,
+              imageUrl: patients.imageUrl,
               email: patients.email,
               phoneE164: patients.phoneE164,
               emailVerifiedAt: patients.emailVerifiedAt,
@@ -206,6 +214,7 @@ export function registerAuthRoutes(
         .select({
           id: patients.id,
           fullName: patients.fullName,
+          imageUrl: patients.imageUrl,
           email: patients.email,
           phoneE164: patients.phoneE164,
           emailVerifiedAt: patients.emailVerifiedAt,
@@ -360,6 +369,7 @@ export function registerAuthRoutes(
           .select({
             id: patients.id,
             fullName: patients.fullName,
+            imageUrl: patients.imageUrl,
             email: patients.email,
             phoneE164: patients.phoneE164,
             emailVerifiedAt: patients.emailVerifiedAt,
@@ -385,6 +395,7 @@ export function registerAuthRoutes(
             .returning({
               id: patients.id,
               fullName: patients.fullName,
+              imageUrl: patients.imageUrl,
               email: patients.email,
               phoneE164: patients.phoneE164,
               emailVerifiedAt: patients.emailVerifiedAt,
@@ -440,6 +451,65 @@ export function registerAuthRoutes(
 
     return { patient: publicPatient(patient) };
   });
+
+  app.post(
+    "/api/auth/images",
+    {
+      preHandler: requireOrigin,
+      config: { rateLimit: { max: 20, timeWindow: "15 minutes" } },
+    },
+    async (request, reply) => {
+      const token = request.cookies[sessionCookieName];
+      if (!token) {
+        return reply.code(401).send({ error: "Sign in required." });
+      }
+
+      const patient = await getPatientForSession(database.db, token);
+      if (!patient) {
+        clearSessionCookie(reply, config);
+        return reply.code(401).send({ error: "Your session has expired." });
+      }
+      if (!config.imageStorage) {
+        return reply.code(503).send({
+          error: "S3 image storage is not configured.",
+        });
+      }
+
+      const file = await request.file();
+      if (!file) {
+        return reply.code(400).send({ error: "Choose an image to upload." });
+      }
+      const extension = imageMimeTypes.get(file.mimetype);
+      if (!extension) {
+        file.file.resume();
+        return reply.code(415).send({
+          error: "Upload a JPEG, PNG, or WebP image.",
+        });
+      }
+
+      const body = await file.toBuffer();
+      if (body.length === 0) {
+        return reply.code(400).send({ error: "The selected image is empty." });
+      }
+      if (body.length > uploadLimitBytes) {
+        return reply.code(413).send({ error: "Images must be 5 MB or smaller." });
+      }
+
+      const key = createImageKey(`patients/${patient.id}`, extension);
+      const imageUrl = await uploadImage(
+        config.imageStorage,
+        key,
+        body,
+        file.mimetype,
+      );
+      await database.db
+        .update(patients)
+        .set({ imageUrl, updatedAt: new Date() })
+        .where(eq(patients.id, patient.id));
+
+      return reply.code(201).send({ imageUrl });
+    },
+  );
 
   app.post(
     "/api/auth/logout",

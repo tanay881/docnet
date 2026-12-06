@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import DoctorAccess from "./doctor-access";
+import DoctorAccess from "@/features/doctors/doctor-access";
 
 export const metadata: Metadata = {
   title: "Doctor portal | DocNet",

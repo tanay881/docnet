@@ -11,33 +11,41 @@ import {
 } from "react";
 import {
   loadPartnerDashboard,
+  loadPartnerDoctorRequests,
   loadPartnerSession,
   PartnerRequestError,
   removePartnerDoctor,
   removePartnerService,
   signOutPartner,
   updatePartnerCentre,
-  updatePartnerDoctor,
   updatePartnerService,
   uploadPartnerImage,
-  createPartnerDoctor,
   createPartnerService,
   type PartnerAccount,
   type PartnerDashboard as PartnerDashboardData,
   type PartnerDoctor,
+  type PartnerDoctorAssociation,
   type PartnerService,
-} from "@/lib/partner";
+} from "@/services/partner";
+import {
+  centreOpeningDays,
+  type CentreOpeningHours,
+} from "@/services/directory";
+import PartnerBookings from "@/features/partners/partner-bookings";
+import PartnerDoctorAssociations from "@/features/partners/doctor-associations";
 
-type DoctorForm = {
-  name: string;
-  specialty: string;
-  qualification: string;
-  experienceYears: string;
-  consultationFee: string;
-  timings: string;
-  imageUrl: string;
-  imageFile: File | null;
+const defaultCentreOpeningHours: CentreOpeningHours = {
+  monday: { status: "unknown" },
+  tuesday: { status: "unknown" },
+  wednesday: { status: "unknown" },
+  thursday: { status: "unknown" },
+  friday: { status: "unknown" },
+  saturday: { status: "unknown" },
+  sunday: { status: "unknown" },
 };
+
+type CentreOpeningDay = keyof CentreOpeningHours;
+type CentreOpeningStatus = CentreOpeningHours[CentreOpeningDay]["status"];
 
 type ServiceForm = {
   name: string;
@@ -45,17 +53,6 @@ type ServiceForm = {
   price: string;
   imageUrl: string;
   imageFile: File | null;
-};
-
-const emptyDoctor: DoctorForm = {
-  name: "",
-  specialty: "",
-  qualification: "",
-  experienceYears: "",
-  consultationFee: "",
-  timings: "",
-  imageUrl: "",
-  imageFile: null,
 };
 
 const emptyService: ServiceForm = {
@@ -105,29 +102,41 @@ function PartnerBrand() {
   );
 }
 
-type DashboardSection = "centre" | "doctors" | "doctor-form" | "services";
+type DashboardSection =
+  | "overview"
+  | "centre"
+  | "doctors"
+  | "find-doctors"
+  | "incoming-requests"
+  | "sent-requests"
+  | "bookings"
+  | "services";
 
 export default function PartnerDashboard({
-  section = "centre",
-  doctorId,
+  section = "overview",
+  initialDoctorQuery = "",
 }: {
   section?: DashboardSection;
-  doctorId?: string;
+  initialDoctorQuery?: string;
 }) {
   const router = useRouter();
   const [partner, setPartner] = useState<PartnerAccount | null>(null);
   const [dashboard, setDashboard] = useState<PartnerDashboardData | null>(null);
+  const [incomingDoctorRequests, setIncomingDoctorRequests] = useState<
+    PartnerDoctorAssociation[] | null
+  >(null);
+  const [incomingRequestsError, setIncomingRequestsError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [centreName, setCentreName] = useState("");
   const [centreAddress, setCentreAddress] = useState("");
+  const [centreOpeningHours, setCentreOpeningHours] =
+    useState<CentreOpeningHours>(defaultCentreOpeningHours);
   const [centrePhones, setCentrePhones] = useState("");
   const [centreImageUrl, setCentreImageUrl] = useState("");
   const [centreImageFile, setCentreImageFile] = useState<File | null>(null);
-  const [doctorForm, setDoctorForm] = useState<DoctorForm>(emptyDoctor);
-  const [editingDoctor, setEditingDoctor] = useState<PartnerDoctor | null>(null);
   const [serviceForm, setServiceForm] = useState<ServiceForm>(emptyService);
   const [editingService, setEditingService] = useState<PartnerService | null>(
     null,
@@ -139,6 +148,7 @@ export default function PartnerDashboard({
     if (result.centre) {
       setCentreName(result.centre.name);
       setCentreAddress(result.centre.address);
+      setCentreOpeningHours(result.centre.openingHours);
       setCentrePhones(result.centre.phoneNumbers.join(", "));
       setCentreImageUrl(result.centre.imageUrl ?? "");
     }
@@ -154,34 +164,10 @@ export default function PartnerDashboard({
           const result = await loadPartnerDashboard();
           if (!active) return;
           setDashboard(result);
-          if (doctorId) {
-            const doctor = result.doctors.find(
-              (candidate) => candidate.id === doctorId,
-            );
-            if (!doctor) {
-              setError("This doctor listing is no longer available.");
-            } else if (!doctor.isOwned) {
-              setError("Only doctor listings created by your centre can be edited.");
-            } else {
-              setEditingDoctor(doctor);
-              setDoctorForm({
-                name: doctor.name,
-                specialty: doctor.specialties[0]?.name ?? "",
-                qualification: doctor.qualification ?? "",
-                experienceYears:
-                  doctor.experienceYears === null
-                    ? ""
-                    : String(doctor.experienceYears),
-                consultationFee: priceFromPaise(doctor.consultationFeePaise),
-                timings: doctor.timings ?? "",
-                imageUrl: doctor.imageUrl ?? "",
-                imageFile: null,
-              });
-            }
-          }
           if (result.centre) {
             setCentreName(result.centre.name);
             setCentreAddress(result.centre.address);
+            setCentreOpeningHours(result.centre.openingHours);
             setCentrePhones(result.centre.phoneNumbers.join(", "));
             setCentreImageUrl(result.centre.imageUrl ?? "");
           }
@@ -205,7 +191,32 @@ export default function PartnerDashboard({
     return () => {
       active = false;
     };
-  }, [doctorId, router]);
+  }, [router]);
+
+  useEffect(() => {
+    if (section !== "overview" || partner?.status !== "approved") return;
+    let active = true;
+    loadPartnerDoctorRequests()
+      .then(({ incoming }) => {
+        if (active) {
+          setIncomingDoctorRequests(incoming);
+          setIncomingRequestsError("");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setIncomingDoctorRequests(null);
+          setIncomingRequestsError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not load incoming doctor requests.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [partner?.status, section]);
 
   const handleLogout = async () => {
     setError("");
@@ -217,6 +228,34 @@ export default function PartnerDashboard({
         cause instanceof Error ? cause.message : "Could not sign out.",
       );
     }
+  };
+
+  const updateCentreOpeningStatus = (
+    day: CentreOpeningDay,
+    status: CentreOpeningStatus,
+  ) => {
+    setCentreOpeningHours((current) => ({
+      ...current,
+      [day]:
+        status === "open"
+          ? { status, opensAt: "09:00", closesAt: "17:00" }
+          : { status },
+    }));
+  };
+
+  const updateCentreOpeningTime = (
+    day: CentreOpeningDay,
+    field: "opensAt" | "closesAt",
+    value: string,
+  ) => {
+    setCentreOpeningHours((current) => {
+      const currentDay = current[day];
+      if (currentDay.status !== "open") return current;
+      return {
+        ...current,
+        [day]: { ...currentDay, [field]: value },
+      };
+    });
   };
 
   const handleCentreSave = async (event: FormEvent<HTMLFormElement>) => {
@@ -231,6 +270,7 @@ export default function PartnerDashboard({
       await updatePartnerCentre({
         name: centreName,
         address: centreAddress,
+        openingHours: centreOpeningHours,
         phoneNumbers: centrePhones
           .split(",")
           .map((phone) => phone.trim())
@@ -239,57 +279,29 @@ export default function PartnerDashboard({
       });
       setCentreImageUrl(imageUrl ?? "");
       setCentreImageFile(null);
+      setDashboard((current) =>
+        current?.centre
+          ? {
+              ...current,
+              centre: {
+                ...current.centre,
+                name: centreName.trim(),
+                address: centreAddress.trim(),
+                openingHours: centreOpeningHours,
+                phoneNumbers: centrePhones
+                  .split(",")
+                  .map((phone) => phone.trim())
+                  .filter(Boolean),
+                imageUrl,
+                isActive: false,
+              },
+            }
+          : current,
+      );
       setNotice("Centre changes saved and submitted for DocNet review.");
-      await refresh();
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Could not save centre details.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDoctorSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const imageUrl = doctorForm.imageFile
-        ? await uploadPartnerImage(doctorForm.imageFile)
-        : doctorForm.imageUrl.trim() || null;
-      const experience = doctorForm.experienceYears.trim()
-        ? Number(doctorForm.experienceYears)
-        : null;
-      if (
-        experience !== null &&
-        (!Number.isInteger(experience) || experience < 0 || experience > 80)
-      ) {
-        throw new Error("Enter a valid experience from 0 to 80 years.");
-      }
-      const input = {
-        name: doctorForm.name,
-        specialty: doctorForm.specialty,
-        qualification: doctorForm.qualification.trim() || null,
-        experienceYears: experience,
-        imageUrl,
-        consultationFeePaise: priceToPaise(doctorForm.consultationFee),
-        timings: doctorForm.timings.trim() || null,
-      };
-      if (editingDoctor) {
-        await updatePartnerDoctor(editingDoctor.id, input);
-        setNotice("Doctor changes submitted for DocNet review.");
-      } else {
-        await createPartnerDoctor(input);
-        setNotice("Doctor listing submitted for DocNet review.");
-      }
-      setDoctorForm(emptyDoctor);
-      setEditingDoctor(null);
-      await refresh();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not save doctor listing.",
       );
     } finally {
       setBusy(false);
@@ -476,29 +488,65 @@ export default function PartnerDashboard({
             <p className="partner-sidebar-label">WORKSPACE</p>
             <nav aria-label="Partner dashboard sections">
               <Link
-                aria-current={section === "centre" ? "page" : undefined}
+                aria-current={section === "overview" ? "page" : undefined}
                 href="/partner/dashboard"
+              >
+                Overview
+              </Link>
+              <Link
+                aria-current={section === "centre" ? "page" : undefined}
+                href="/partner/dashboard/centre"
               >
                 Centre profile
               </Link>
-              <Link
-                aria-current={
-                  section === "doctor-form" && !doctorId ? "page" : undefined
+              <details
+                className="dashboard-association-subnav"
+                open={
+                  section === "find-doctors" ||
+                  section === "incoming-requests" ||
+                  section === "sent-requests" ||
+                  section === "doctors"
                 }
-                href="/partner/dashboard/doctors/new"
               >
-                Add doctor
-              </Link>
+                <summary>Doctor associations</summary>
+                <div className="dashboard-association-subnav-links">
+                  <Link
+                    aria-current={
+                      section === "find-doctors" ? "page" : undefined
+                    }
+                    href="/partner/dashboard/doctors/find"
+                  >
+                    Find doctors
+                  </Link>
+                  <Link
+                    aria-current={
+                      section === "incoming-requests" ? "page" : undefined
+                    }
+                    href="/partner/dashboard/doctors/requests"
+                  >
+                    Incoming requests
+                  </Link>
+                  <Link
+                    aria-current={
+                      section === "sent-requests" ? "page" : undefined
+                    }
+                    href="/partner/dashboard/doctors/sent"
+                  >
+                    Sent requests
+                  </Link>
+                  <Link
+                    aria-current={section === "doctors" ? "page" : undefined}
+                    href="/partner/dashboard/doctors"
+                  >
+                    Active doctors <span>{dashboard.doctors.length}</span>
+                  </Link>
+                </div>
+              </details>
               <Link
-                aria-current={
-                  section === "doctors" ||
-                  (section === "doctor-form" && Boolean(doctorId))
-                    ? "page"
-                    : undefined
-                }
-                href="/partner/dashboard/doctors"
+                aria-current={section === "bookings" ? "page" : undefined}
+                href="/partner/dashboard/bookings"
               >
-                Doctors <span>{dashboard.doctors.length}</span>
+                Appointments
               </Link>
               <Link
                 aria-current={section === "services" ? "page" : undefined}
@@ -513,7 +561,23 @@ export default function PartnerDashboard({
         <div className="partner-dashboard-heading">
           <div>
             <p className="section-kicker">CENTRE MANAGEMENT</p>
-            <h1>Partner dashboard</h1>
+            <h1>
+              {section === "overview"
+                ? "Centre dashboard"
+                : section === "centre"
+                  ? "Centre profile"
+                  : section === "bookings"
+                    ? "Appointments"
+                    : section === "services"
+                      ? "Diagnostic services"
+                      : section === "doctors"
+                        ? "Active doctors"
+                        : section === "incoming-requests"
+                          ? "Incoming doctor requests"
+                          : section === "sent-requests"
+                            ? "Sent doctor requests"
+                            : "Find doctors"}
+            </h1>
             <p>
               Manage the information patients see for {dashboard.centre.name}.
             </p>
@@ -530,9 +594,8 @@ export default function PartnerDashboard({
         <div className="partner-review-banner" role="note">
           <strong>{pendingCount} item{pendingCount === 1 ? "" : "s"} pending review</strong>
           <span>
-            Changes stay hidden from patients until DocNet manually approves
-            them. Editing an active centre or doctor temporarily unpublishes
-            that listing while it is reviewed.
+            Centre and service changes await DocNet review. Doctor associations
+            become visible to patients only after both parties approve the terms.
           </span>
         </div>
         {error && (
@@ -548,6 +611,66 @@ export default function PartnerDashboard({
 
         <div className="partner-dashboard-workspace">
           <div className="partner-dashboard-sections">
+        {section === "overview" && (
+          <div className="partner-dashboard-overview">
+            <div className="dashboard-summary-grid">
+              <article className="dashboard-summary-card">
+                <span>Active doctors</span>
+                <strong>{dashboard.doctors.length}</strong>
+              </article>
+              <article className="dashboard-summary-card">
+                <span>Available diagnostic services</span>
+                <strong>
+                  {dashboard.services.filter((service) => service.isActive).length}
+                </strong>
+              </article>
+              <article className="dashboard-summary-card">
+                <span>Incoming doctor requests</span>
+                <strong>
+                  {incomingDoctorRequests === null
+                    ? "—"
+                    : incomingDoctorRequests.length}
+                </strong>
+              </article>
+            </div>
+            {incomingRequestsError && (
+              <p className="partner-form-message error" role="alert">
+                {incomingRequestsError}
+              </p>
+            )}
+            <section className="partner-panel partner-dashboard-overview-panel">
+              <div className="partner-panel-heading">
+                <div>
+                  <p className="section-kicker">CENTRE PROFILE</p>
+                  <h2>{dashboard.centre.name}</h2>
+                </div>
+                <span
+                  className={`partner-status${dashboard.centre.isActive ? " active" : ""}`}
+                >
+                  {dashboard.centre.isActive ? "Published" : "Not published"}
+                </span>
+              </div>
+              <p>
+                Manage your centre details, doctor partnerships, appointments,
+                and diagnostic services from this dashboard.
+              </p>
+              <div className="partner-dashboard-overview-actions">
+                <Link
+                  className="button button-small"
+                  href="/partner/dashboard/centre"
+                >
+                  Manage centre profile
+                </Link>
+                <Link
+                  className="button button-small button-outline"
+                  href="/partner/dashboard/bookings"
+                >
+                  Review appointments
+                </Link>
+              </div>
+            </section>
+          </div>
+        )}
         {section === "centre" && (
         <section className="partner-panel" id="partner-centre-profile">
           <div className="partner-panel-heading">
@@ -597,6 +720,78 @@ export default function PartnerDashboard({
               />
               <small>Enter up to five contact numbers, separated by commas.</small>
             </label>
+            <fieldset className="partner-opening-hours partner-form-full">
+              <legend>Weekly opening hours</legend>
+              <p>
+                Set the centre&apos;s public hours. Choose “Not provided” if
+                you are unsure.
+              </p>
+              <div className="partner-opening-hours-grid">
+                {centreOpeningDays.map((day) => {
+                  const schedule = centreOpeningHours[day];
+                  const dayLabel = `${day[0]?.toUpperCase() ?? ""}${day.slice(1)}`;
+                  return (
+                    <div className="partner-opening-hours-row" key={day}>
+                      <strong>{dayLabel}</strong>
+                      <select
+                        aria-label={`${dayLabel} opening status`}
+                        onChange={(event) => {
+                          const status = event.currentTarget.value;
+                          if (
+                            status === "unknown" ||
+                            status === "closed" ||
+                            status === "open"
+                          ) {
+                            updateCentreOpeningStatus(day, status);
+                          }
+                        }}
+                        value={schedule.status}
+                      >
+                        <option value="unknown">Not provided</option>
+                        <option value="open">Open</option>
+                        <option value="closed">Closed</option>
+                      </select>
+                      {schedule.status === "open" && (
+                        <div className="partner-opening-hours-times">
+                          <label>
+                            Opens
+                            <input
+                              aria-label={`${dayLabel} opens at`}
+                              onChange={(event) =>
+                                updateCentreOpeningTime(
+                                  day,
+                                  "opensAt",
+                                  event.currentTarget.value,
+                                )
+                              }
+                              required
+                              type="time"
+                              value={schedule.opensAt}
+                            />
+                          </label>
+                          <label>
+                            Closes
+                            <input
+                              aria-label={`${dayLabel} closes at`}
+                              onChange={(event) =>
+                                updateCentreOpeningTime(
+                                  day,
+                                  "closesAt",
+                                  event.currentTarget.value,
+                                )
+                              }
+                              required
+                              type="time"
+                              value={schedule.closesAt}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
             <label className="partner-form-full">
               Centre photo
               <input
@@ -630,11 +825,11 @@ export default function PartnerDashboard({
         <section className="partner-panel" id="partner-doctors">
           <div className="partner-panel-heading">
             <div>
-              <p className="section-kicker">DOCTOR ROSTER</p>
-              <h2>Doctors at your centre</h2>
+              <p className="section-kicker">ACTIVE ASSOCIATIONS</p>
+              <h2>Doctors connected to your centre</h2>
             </div>
             <div className="partner-panel-heading-actions">
-              <span>{dashboard.doctors.length} listed</span>
+              <span>{dashboard.doctors.length} active</span>
             </div>
           </div>
           {dashboard.doctors.length ? (
@@ -648,36 +843,42 @@ export default function PartnerDashboard({
                     <strong>{doctor.name}</strong>
                     <span>
                       {doctor.specialties.map((specialty) => specialty.name).join(", ")}
-                      {doctor.timings ? ` · ${doctor.timings}` : ""}
+                      {doctor.availableDays.join(", ")}
+                      {doctor.startTime && doctor.endTime
+                        ? ` · ${doctor.startTime}–${doctor.endTime}`
+                        : ""}
                       {doctor.consultationFeePaise === null
                         ? " · Fee not provided"
                         : ` · ₹${priceFromPaise(doctor.consultationFeePaise)}`}
+                      {doctor.consultationMode
+                        ? ` · ${doctor.consultationMode === "in_clinic" ? "In clinic" : "Online"}`
+                        : ""}
                     </span>
                   </div>
                   <span
                     className={`partner-status ${doctor.isPublished && doctor.centreActive ? "active" : ""}`}
                   >
-                    {doctor.isPublished && doctor.centreActive
-                      ? "Published"
-                      : "Pending review"}
+                    {doctor.associationStatus === "active" &&
+                    doctor.isPublished &&
+                    doctor.centreActive
+                      ? "Active"
+                      : "Unavailable"}
                   </span>
-                  {doctor.isOwned && (
-                    <div className="partner-list-actions">
-                      <Link
-                        className="partner-text-button"
-                        href={`/partner/dashboard/doctors/${encodeURIComponent(doctor.id)}/edit`}
-                      >
-                        Edit
-                      </Link>
-                      <button
-                        className="partner-text-button danger"
-                        onClick={() => void handleDoctorRemove(doctor)}
-                        type="button"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
+                  <div className="partner-list-actions">
+                    <Link
+                      className="partner-text-button"
+                      href={`/partner/dashboard/doctors/find?q=${encodeURIComponent(doctor.name)}`}
+                    >
+                      Propose terms
+                    </Link>
+                    <button
+                      className="partner-text-button danger"
+                      onClick={() => void handleDoctorRemove(doctor)}
+                      type="button"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>
@@ -687,134 +888,21 @@ export default function PartnerDashboard({
         </section>
         )}
 
-        {section === "doctor-form" && (!doctorId || editingDoctor) && (
-        <section className="partner-panel" id="partner-doctor-form">
-          <div className="partner-panel-heading">
-            <div>
-              <p className="section-kicker">DOCTOR ROSTER</p>
-              <h2>{editingDoctor ? "Edit doctor listing" : "Add a doctor"}</h2>
-            </div>
-            <Link className="partner-text-button" href="/partner/dashboard/doctors">
-              Back to doctors
-            </Link>
-          </div>
-          <form
-            className="partner-form partner-form-grid partner-editor"
-            onSubmit={handleDoctorSubmit}
-          >
-            <label>
-              Doctor name
-              <input
-                maxLength={160}
-                minLength={2}
-                onChange={(event) =>
-                  setDoctorForm({ ...doctorForm, name: event.target.value })
-                }
-                required
-                value={doctorForm.name}
-              />
-            </label>
-            <label>
-              Speciality
-              <input
-                maxLength={120}
-                minLength={2}
-                onChange={(event) =>
-                  setDoctorForm({ ...doctorForm, specialty: event.target.value })
-                }
-                placeholder="e.g. Cardiologist"
-                required
-                value={doctorForm.specialty}
-              />
-            </label>
-            <label className="partner-form-full">
-              Qualifications
-              <input
-                maxLength={240}
-                onChange={(event) =>
-                  setDoctorForm({
-                    ...doctorForm,
-                    qualification: event.target.value,
-                  })
-                }
-                placeholder="e.g. MBBS, MD"
-                value={doctorForm.qualification}
-              />
-            </label>
-            <label>
-              Experience in years
-              <input
-                max={80}
-                min={0}
-                onChange={(event) =>
-                  setDoctorForm({
-                    ...doctorForm,
-                    experienceYears: event.target.value,
-                  })
-                }
-                type="number"
-                value={doctorForm.experienceYears}
-              />
-            </label>
-            <label>
-              Consultation fee (₹)
-              <input
-                min={0}
-                onChange={(event) =>
-                  setDoctorForm({
-                    ...doctorForm,
-                    consultationFee: event.target.value,
-                  })
-                }
-                step="0.01"
-                type="number"
-                value={doctorForm.consultationFee}
-              />
-            </label>
-            <label className="partner-form-full">
-              Consultation timings
-              <input
-                maxLength={180}
-                onChange={(event) =>
-                  setDoctorForm({ ...doctorForm, timings: event.target.value })
-                }
-                placeholder="e.g. Monday, 5:00 PM–7:00 PM"
-                value={doctorForm.timings}
-              />
-            </label>
-            <label className="partner-form-full">
-              Doctor photo
-              <input
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(event) =>
-                  handleImageChange(event, (imageFile) =>
-                    setDoctorForm({ ...doctorForm, imageFile }),
-                  )
-                }
-                type="file"
-              />
-            </label>
-            <ImagePreview
-              src={doctorForm.imageUrl}
-              label={`Photo of ${doctorForm.name || "doctor"}`}
-            />
-            {doctorForm.imageFile && (
-              <span className="partner-selected-file">
-                Selected: {doctorForm.imageFile.name}
-              </span>
-            )}
-            <div className="partner-form-actions partner-form-full">
-              <button className="button button-small" disabled={busy}>
-                {busy
-                  ? "Saving…"
-                  : editingDoctor
-                    ? "Save doctor changes"
-                    : "Add doctor for review"}
-              </button>
-            </div>
-          </form>
-        </section>
+        {section === "find-doctors" && (
+          <PartnerDoctorAssociations
+            key={initialDoctorQuery}
+            initialQuery={initialDoctorQuery}
+            mode="search"
+          />
         )}
+        {section === "incoming-requests" && (
+          <PartnerDoctorAssociations mode="incoming" />
+        )}
+        {section === "sent-requests" && (
+          <PartnerDoctorAssociations mode="sent" />
+        )}
+
+        {section === "bookings" && <PartnerBookings />}
 
         {section === "services" && (
         <section className="partner-panel" id="partner-services">
@@ -959,9 +1047,9 @@ export default function PartnerDashboard({
         )}
 
         <p className="partner-dashboard-note">
-          DocNet reviews submitted listings before publication. Ensure doctor
-          credentials, fees, timings, and service information are accurate and
-          have permission to be shared.
+          Doctors maintain their own profiles. Your proposed fees and schedules
+          require doctor approval before they can be shown to patients. DocNet
+          reviews centre and diagnostic service listings before publication.
         </p>
           </div>
         </div>

@@ -8,7 +8,7 @@ import {
   loadDoctorSession,
   registerDoctor,
   signInDoctor,
-} from "@/lib/doctor";
+} from "@/services/doctor";
 
 type AccessMode = "register" | "login";
 

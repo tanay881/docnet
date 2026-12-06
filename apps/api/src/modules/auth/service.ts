@@ -7,12 +7,12 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
-import type { createDatabase } from "../db/client.js";
+import type { createDatabase } from "../../db/client.js";
 import {
   patientSessions,
   patients,
   phoneOtpChallenges,
-} from "../db/schema.js";
+} from "../../db/schema.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -27,6 +27,7 @@ const passwordKeyLength = 64;
 export type Patient = {
   id: string;
   fullName: string;
+  imageUrl: string | null;
   email: string | null;
   phoneE164: string | null;
   emailVerifiedAt: Date | null;
@@ -147,6 +148,7 @@ export async function getPatientForSession(
     .select({
       id: patients.id,
       fullName: patients.fullName,
+      imageUrl: patients.imageUrl,
       email: patients.email,
       phoneE164: patients.phoneE164,
       emailVerifiedAt: patients.emailVerifiedAt,

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import PartnerDashboard from "../partner-dashboard";
+import PartnerDashboard from "@/features/partners/partner-dashboard";
 
 export const metadata: Metadata = {
-  title: "Manage doctors | DocNet Partner",
-  description: "Manage doctor listings for your diagnostic centre.",
+  title: "Active doctors | DocNet Partner",
+  description: "View doctors actively associated with your diagnostic centre.",
 };
 
 export default function PartnerDoctorsPage() {

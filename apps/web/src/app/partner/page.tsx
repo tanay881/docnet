@@ -8,13 +8,13 @@ import {
   requestPartnerAccess,
   signInPartner,
   type PartnerAccount,
-} from "@/lib/partner";
+} from "@/services/partner";
 import {
   fetchDiagnosticCentres,
   fetchPartnerLocations,
   type DirectoryCentre,
   type DirectoryLocation,
-} from "@/lib/directory";
+} from "@/services/directory";
 
 type AccessMode = "request" | "login";
 type CentreRequestMode = "existing" | "new";
@@ -135,12 +135,12 @@ export default function PartnerAccessPage() {
           <p className="section-kicker">DOCNET CENTRE PARTNERS</p>
           <h1>Manage your centre in one place.</h1>
           <p>
-            Maintain your centre profile, doctor roster, appointment
-            information, and diagnostic services.
+            Maintain your centre profile and diagnostic services, and build
+            approved doctor associations for centre-based appointments.
           </p>
           <ul>
             <li>Update centre contact details and photos</li>
-            <li>Add doctors, consultation fees, and timings</li>
+            <li>Find doctors and propose consultation fees and schedules</li>
             <li>List tests and other diagnostic services</li>
           </ul>
         </div>

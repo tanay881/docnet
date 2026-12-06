@@ -8,8 +8,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test:auth": "tsx --test src/auth/auth.test.ts",
-    "admin:create": "tsx src/admin/create-admin.ts",
+    "test:booking": "tsx --test src/modules/appointments/schedule.test.ts src/modules/appointments/appointments.test.ts",
+    "test:config": "tsx --test src/config/config.test.ts",
+    "test:auth": "tsx --test src/modules/auth/auth.test.ts",
+    "admin:create": "tsx src/modules/admin/create-admin.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed:demo": "tsx src/db/seed-demo.ts"

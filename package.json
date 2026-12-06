@@ -11,6 +11,8 @@
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspace @docnet/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:booking": "npm run test:booking --workspace @docnet/api",
+    "test:config": "npm run test:config --workspace @docnet/api",
     "test:auth": "npm run test:auth --workspace @docnet/api",
     "admin:create": "npm run admin:create --workspace @docnet/api",
     "db:generate": "npm run db:generate --workspace @docnet/api",

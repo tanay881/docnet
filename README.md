@@ -8,16 +8,37 @@ patient-facing website, a separately runnable API, and a PostgreSQL database.
 
 ```text
 apps/
-  api/  Fastify API, PostgreSQL schema, migrations, and demo seed
-  web/  Next.js patient website
+  api/
+    src/
+      app.ts, server.ts
+      config/       Runtime API configuration
+      db/           PostgreSQL schema, client, and demo seed
+      modules/      Auth, appointments, admin, doctors, partners, and directory
+    drizzle/        Database migrations and snapshots
+  web/
+    public/         Static assets
+    src/
+      app/          Next.js routes; (public) and (auth) are URL-neutral groups
+      components/   Reusable interface components
+      features/     Domain-specific interface components
+      services/     API clients
+      styles/       Global stylesheet
 ```
 
-The provider directory is backed by PostgreSQL. Appointment availability and
-booking requests are not connected yet; those are a later build step. Patient
-accounts support email/password and phone verification in the local development
-environment. The phone-code simulator is disabled in production and does not
-send SMS. Demo directory records are illustrative and must not be presented as
-real or verified providers.
+Route groups do not add URL segments. Existing paths, including `/centres`,
+`/doctors`, `/signup`, and `/profile`, remain unchanged. Other source folders
+such as hooks, store, and shared types are added only when the application has
+code that belongs there.
+
+The provider directory and appointment requests are backed by PostgreSQL.
+Patients choose a listed doctor, centre, date, and available time, then submit a
+request that the centre partner must confirm or reject. Pending and confirmed
+appointments block overlapping times; patients can review status and cancel
+upcoming appointments from `/profile`. DocNet does not collect payment or send
+booking notifications yet. Patient accounts support email/password and phone
+verification in the local development environment. The phone-code simulator is
+disabled in production and does not send SMS. Demo directory records are
+illustrative and must not be presented as real or verified providers.
 
 ## Requirements
 
@@ -100,8 +121,8 @@ directory, and the corresponding homepage sections.
 - `GET /api/locations` — areas with public doctor listings.
 - `GET /api/diagnostic-centres?limit=20&offset=0` — paginated centres linked to
   published doctors, with doctor counts and contact details.
-- `GET /api/diagnostic-centres/:centreId` — a centre profile and its listed
-  doctors, including available timing/fee fields.
+- `GET /api/diagnostic-centres/:centreId` — a centre profile, weekly opening
+  hours, listed services, and doctors, including available timing/fee fields.
 
 Doctor searches are database-filtered and paginated. The maximum page size is
 50. Fees are stored as integer paise in PostgreSQL and returned as
@@ -117,7 +138,7 @@ cookie without browser cross-origin requests.
 
 - The homepage `Sign up` link opens the account creation form at `/signup`;
   successful registration takes the patient to `/profile`.
-- `/profile` displays the signed-in patient's name, contact details, and
+- `/profile` displays the signed-in patient's name, photo, contact details, and
   verification status. Appointment history and medical records are not
   available yet.
 - `POST /api/auth/signup` — register with full name, email, and password.
@@ -142,9 +163,12 @@ implemented yet, so email accounts report `emailVerified: false`.
   unpublished/pending until DocNet separately approves the centre listing and
   partner access.
 - `/partner/dashboard` manages company contact details and centre photos,
-  partner-created doctor listings with qualifications, speciality, consultation
-  fees and timings, and diagnostic services with descriptions, prices and
-  images.
+  weekly centre opening hours, partner-created doctor listings with
+  qualifications, speciality, consultation fees and timings, and diagnostic
+  services with descriptions, prices and images.
+- `/partner/dashboard/bookings` lets an approved centre partner review incoming
+  appointment requests and confirm or reject them. Booking approval does not
+  involve the super-admin workflow.
 - Partner profile, doctor, and service changes are saved but remain unpublished
   until reviewed. Editing an active centre or a partner-created doctor hides
   that listing while it is under review. Existing demo doctor records are
@@ -176,21 +200,51 @@ Then open `http://localhost:3001/admin` and sign in. Admin sessions use a
 separate, HTTP-only cookie and expire after eight hours. Keep admin credentials
 private and only provision trusted operators.
 
-Image uploads use the API to write JPEG, PNG, and WebP files (up to 5 MB) to an
-S3-compatible bucket. Configure these variables in `apps/api/.env`; keep the
-access key restricted to writing objects in the configured bucket and serve
-images through a public bucket policy or CDN:
+Image uploads use S3-compatible storage only. JPEG, PNG, and WebP files (up to
+5 MB) are written to the configured bucket in every environment; the API does
+not store or serve uploaded files locally. Configure these variables in
+`apps/api/.env`:
 
 | Variable | Purpose |
 | --- | --- |
 | `S3_REGION` | Bucket region |
 | `S3_BUCKET` | Bucket name |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Server-side upload credentials |
-| `S3_PUBLIC_BASE_URL` | HTTPS base URL used to display uploaded images |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Optional local credentials; leave empty when using an AWS profile or workload role |
+| `S3_PUBLIC_BASE_URL` | HTTPS CloudFront URL used to display uploaded images |
 | `S3_ENDPOINT` | Optional S3-compatible endpoint, such as R2 or MinIO |
 
-Leave all S3 variables empty to disable uploads. Partner sign-in and text
-listing management remain available without image storage.
+### Provision a private S3 bucket and CloudFront
+
+The Terraform configuration in `infra/aws` creates a private, encrypted S3
+bucket, a CloudFront distribution using Origin Access Control, and an EC2 IAM
+role with write access only to DocNet's patient, doctor, and centre image
+prefixes. The distribution uses the Asia-Pacific edge locations for the initial
+India market. It does not create access keys or store AWS credentials.
+
+Authenticate to the intended AWS account with an AWS CLI profile or workload
+role that can create S3, CloudFront, and IAM resources. Review the Terraform
+plan and AWS charges before applying. Terraform 1.5+ is required:
+
+```sh
+AWS_PROFILE=docnet-admin terraform -chdir=infra/aws init
+AWS_PROFILE=docnet-admin terraform -chdir=infra/aws plan \
+  -var='bucket_name=choose-a-globally-unique-bucket-name'
+AWS_PROFILE=docnet-admin terraform -chdir=infra/aws apply \
+  -var='bucket_name=choose-a-globally-unique-bucket-name'
+```
+
+Attach the resulting `api_instance_profile_name` to the EC2 instance running
+the API. Set `S3_BUCKET`, `S3_REGION`, and `S3_PUBLIC_BASE_URL` from the
+Terraform outputs. The API uses the EC2 role automatically; keep the
+access-key variables empty.
+
+CloudFront makes uploaded profile images publicly retrievable by URL while the
+S3 bucket itself remains private. Upload only images intended for public
+display; do not use this bucket for medical reports or private records.
+
+If the S3 variables are empty, image upload requests return `503` until S3 is
+configured; other API functionality remains available. Previously saved local
+`/api/uploads/...` images are no longer served and must be uploaded to S3 again.
 
 ## Database changes
 
@@ -213,6 +267,7 @@ npm run lint
 npm run typecheck
 npm run build
 npm run test:auth
+npm run test:booking
 ```
 
 ## Environment variables
@@ -230,6 +285,11 @@ npm run test:auth
 | `S3_PUBLIC_BASE_URL` | API | HTTPS base URL for uploaded images |
 | `S3_ENDPOINT` | API | Optional S3-compatible endpoint |
 | `DOCNET_API_URL` | Web | Internal API target for the same-origin proxy |
+| `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY` | Web | Google Maps Embed API key, restricted to the website's HTTP referrers and the Maps Embed API |
 | `DOCNET_ALLOW_DEMO_DATA` | Demo seed only | Must be `true` to seed sample records |
+
+The Maps key is intentionally exposed to the browser. Restrict it by HTTP
+referrer and enable only the Maps Embed API. Set it in `apps/web/.env.local`;
+restart the development server or rebuild the web app after changing it.
 
 Never commit `.env` files, credentials, or real patient information.

@@ -12,7 +12,7 @@ import {
   type DirectoryDoctor,
   type DirectoryLocation,
   type DirectorySpecialty,
-} from "@/lib/directory";
+} from "@/services/directory";
 
 const pageSize = 50;
 
@@ -173,9 +173,6 @@ export default function DoctorsPage() {
             <Link href="/centres">Diagnostic centres            </Link>
             <Link href="/#how-it-works">How it works</Link>
           </PatientNavigation>
-          <Link className="button header-button" href="/centres">
-            Browse centres
-          </Link>
         </div>
       </header>
 
@@ -188,8 +185,8 @@ export default function DoctorsPage() {
           <h1>Find a doctor</h1>
           <p>
             Browse doctors listed at participating diagnostic centres in
-            Howrah. Contact a centre to confirm details and appointment
-            availability.
+            Howrah, then request an available appointment time through a
+            centre. The centre confirms each request.
           </p>
         </div>
 

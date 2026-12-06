@@ -1,16 +1,11 @@
 import type { Metadata } from "next";
-import PartnerDashboard from "../../../partner-dashboard";
+import PartnerDashboard from "@/features/partners/partner-dashboard";
 
 export const metadata: Metadata = {
-  title: "Edit doctor | DocNet Partner",
-  description: "Edit a doctor listing for your diagnostic centre.",
+  title: "Find doctors | DocNet Partner",
+  description: "Propose updated association terms for a doctor at your centre.",
 };
 
-export default async function EditPartnerDoctorPage({
-  params,
-}: {
-  params: Promise<{ doctorId: string }>;
-}) {
-  const { doctorId } = await params;
-  return <PartnerDashboard section="doctor-form" doctorId={doctorId} />;
+export default function EditPartnerDoctorPage() {
+  return <PartnerDashboard section="find-doctors" />;
 }

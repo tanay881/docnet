@@ -1,12 +1,13 @@
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import type { ApiConfig } from "../config.js";
-import type { createDatabase } from "../db/client.js";
+import type { ApiConfig } from "../../config/config.js";
+import type { createDatabase } from "../../db/client.js";
 import {
   diagnosticCentreServices,
   diagnosticCentres,
+  centreOpeningDays,
+  doctorAccounts,
   doctorCentres,
   doctorSpecialties,
   doctors,
@@ -14,7 +15,8 @@ import {
   partnerAccounts,
   partnerSessions,
   specialties,
-} from "../db/schema.js";
+  type CentreOpeningHours,
+} from "../../db/schema.js";
 import {
   createSessionToken,
   hashPassword,
@@ -23,6 +25,19 @@ import {
   verifyLoginPassword,
 } from "../auth/service.js";
 import { listDiagnosticCentres } from "../directory/queries.js";
+import {
+  associationDays,
+  formatAssociationTimings,
+  validateAssociationProposal,
+  type AssociationProposal,
+} from "../associations/validation.js";
+import {
+  createImageKey,
+  imageMimeTypes,
+  isAllowedImageUrl,
+  uploadImage,
+  uploadLimitBytes,
+} from "../image-storage.js";
 
 type DatabaseResources = ReturnType<typeof createDatabase>;
 type PartnerSession = {
@@ -36,13 +51,15 @@ type PartnerSession = {
 
 const sessionCookieName = "docnet_partner_session";
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
-const uploadLimitBytes = 5 * 1024 * 1024;
-const imageMimeTypes = new Map([
-  ["image/jpeg", "jpg"],
-  ["image/png", "png"],
-  ["image/webp", "webp"],
-]);
 
+function hasChronologicalOpeningHours(hours: CentreOpeningHours): boolean {
+  return centreOpeningDays.every((day) => {
+    const schedule = hours[day];
+    return (
+      schedule.status !== "open" || schedule.opensAt < schedule.closesAt
+    );
+  });
+}
 const signupSchema = {
   body: {
     type: "object",
@@ -98,11 +115,48 @@ const loginSchema = {
   },
 } as const;
 
+const openingHoursDaySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["status"],
+  properties: {
+    status: { enum: ["unknown", "closed", "open"] },
+    opensAt: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },
+    closesAt: { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" },
+  },
+  allOf: [
+    {
+      if: { properties: { status: { const: "open" } }, required: ["status"] },
+      then: { required: ["opensAt", "closesAt"] },
+    },
+    {
+      if: {
+        properties: { status: { enum: ["unknown", "closed"] } },
+        required: ["status"],
+      },
+      then: {
+        not: {
+          anyOf: [{ required: ["opensAt"] }, { required: ["closesAt"] }],
+        },
+      },
+    },
+  ],
+} as const;
+
+const openingHoursSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: centreOpeningDays,
+  properties: Object.fromEntries(
+    centreOpeningDays.map((day) => [day, openingHoursDaySchema]),
+  ),
+} as const;
+
 const centreUpdateSchema = {
   body: {
     type: "object",
     additionalProperties: false,
-    required: ["name", "address", "phoneNumbers", "imageUrl"],
+    required: ["name", "address", "phoneNumbers", "imageUrl", "openingHours"],
     properties: {
       name: { type: "string", minLength: 2, maxLength: 180 },
       address: { type: "string", minLength: 5, maxLength: 300 },
@@ -112,39 +166,91 @@ const centreUpdateSchema = {
         items: { type: "string", minLength: 8, maxLength: 20 },
       },
       imageUrl: { type: ["string", "null"], maxLength: 2048 },
+      openingHours: openingHoursSchema,
     },
   },
 } as const;
 
-const doctorSchema = {
+const doctorSearchSchema = {
+  querystring: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      q: { type: "string", maxLength: 120 },
+      specialty: { type: "string", maxLength: 120 },
+      limit: { type: "integer", minimum: 1, maximum: 50 },
+      offset: { type: "integer", minimum: 0, maximum: 1000000 },
+    },
+  },
+} as const;
+
+const proposalSchema = {
   body: {
     type: "object",
     additionalProperties: false,
     required: [
-      "name",
-      "specialty",
-      "qualification",
-      "experienceYears",
-      "imageUrl",
       "consultationFeePaise",
-      "timings",
+      "availableDays",
+      "startTime",
+      "endTime",
+      "slotDurationMinutes",
+      "consultationMode",
+      "message",
     ],
     properties: {
-      name: { type: "string", minLength: 2, maxLength: 160 },
-      specialty: { type: "string", minLength: 2, maxLength: 120 },
-      qualification: { type: ["string", "null"], maxLength: 240 },
-      experienceYears: {
-        type: ["integer", "null"],
-        minimum: 0,
-        maximum: 80,
-      },
-      imageUrl: { type: ["string", "null"], maxLength: 2048 },
       consultationFeePaise: {
-        type: ["integer", "null"],
+        type: "integer",
         minimum: 0,
+        maximum: 500000000,
       },
-      timings: { type: ["string", "null"], maxLength: 180 },
+      availableDays: {
+        type: "array",
+        minItems: 1,
+        uniqueItems: true,
+        items: { type: "string", enum: associationDays },
+      },
+      startTime: {
+        type: "string",
+        pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+      },
+      endTime: {
+        type: "string",
+        pattern: "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+      },
+      slotDurationMinutes: { type: "integer", minimum: 5, maximum: 240 },
+      consultationMode: { type: "string", enum: ["in_clinic", "online"] },
+      message: { type: ["string", "null"], maxLength: 500 },
     },
+  },
+} as const;
+
+const doctorAssociationRequestSchema = {
+  body: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "doctorId",
+      "consultationFeePaise",
+      "availableDays",
+      "startTime",
+      "endTime",
+      "slotDurationMinutes",
+      "consultationMode",
+      "message",
+    ],
+    properties: {
+      doctorId: { type: "string", format: "uuid" },
+      ...proposalSchema.body.properties,
+    },
+  },
+} as const;
+
+const rejectRequestSchema = {
+  body: {
+    type: "object",
+    additionalProperties: false,
+    required: ["reason"],
+    properties: { reason: { type: ["string", "null"], maxLength: 500 } },
   },
 } as const;
 
@@ -254,15 +360,6 @@ function slugify(value: string): string {
     .slice(0, 140);
 }
 
-function validateImageUrl(value: string | null): boolean {
-  if (value === null) return true;
-  try {
-    return new URL(value).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 function toPartnerDashboard(
   database: DatabaseResources,
   partner: PartnerSession,
@@ -272,6 +369,7 @@ function toPartnerDashboard(
       id: diagnosticCentres.id,
       name: diagnosticCentres.name,
       address: diagnosticCentres.address,
+      openingHours: diagnosticCentres.openingHours,
       phoneNumbers: diagnosticCentres.phoneNumbers,
       imageUrl: diagnosticCentres.imageUrl,
       isActive: diagnosticCentres.isActive,
@@ -284,6 +382,137 @@ function toPartnerDashboard(
     .innerJoin(locations, eq(diagnosticCentres.locationId, locations.id))
     .where(eq(diagnosticCentres.id, partner.centreId))
     .limit(1);
+}
+
+async function loadPartnerAssociationRequests(
+  database: DatabaseResources,
+  centreId: string,
+) {
+  const rows = await database.db
+    .select({
+      doctorId: doctors.id,
+      name: doctors.name,
+      qualification: doctors.qualification,
+      experienceYears: doctors.experienceYears,
+      imageUrl: doctors.imageUrl,
+      isVerified: doctors.isVerified,
+      associationStatus: doctorCentres.associationStatus,
+      initiatedBy: doctorCentres.initiatedBy,
+      consultationFeePaise: doctorCentres.consultationFeePaise,
+      availableDays: doctorCentres.availableDays,
+      startTime: doctorCentres.startTime,
+      endTime: doctorCentres.endTime,
+      slotDurationMinutes: doctorCentres.slotDurationMinutes,
+      consultationMode: doctorCentres.consultationMode,
+      message: doctorCentres.message,
+      proposalStatus: doctorCentres.proposalStatus,
+      proposedFeePaise: doctorCentres.proposedFeePaise,
+      proposedAvailableDays: doctorCentres.proposedAvailableDays,
+      proposedStartTime: doctorCentres.proposedStartTime,
+      proposedEndTime: doctorCentres.proposedEndTime,
+      proposedSlotDurationMinutes: doctorCentres.proposedSlotDurationMinutes,
+      proposedConsultationMode: doctorCentres.proposedConsultationMode,
+      proposedMessage: doctorCentres.proposedMessage,
+      createdAt: doctorCentres.createdAt,
+      updatedAt: doctorCentres.updatedAt,
+      specialtyId: specialties.id,
+      specialtyName: specialties.name,
+    })
+    .from(doctorCentres)
+    .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
+    .leftJoin(doctorSpecialties, eq(doctorSpecialties.doctorId, doctors.id))
+    .leftJoin(specialties, eq(doctorSpecialties.specialtyId, specialties.id))
+    .where(
+      and(
+        eq(doctorCentres.centreId, centreId),
+        inArray(doctorCentres.associationStatus, [
+          "pending_partner_review",
+          "pending_doctor_approval",
+          "active",
+          "rejected",
+          "cancelled",
+        ]),
+      ),
+    )
+    .orderBy(desc(doctorCentres.updatedAt), asc(doctors.name));
+
+  const requests = new Map<
+    string,
+    {
+      doctorId: string;
+      name: string;
+      qualification: string | null;
+      experienceYears: number | null;
+      imageUrl: string | null;
+      isVerified: boolean;
+      associationStatus: string;
+      initiatedBy: string;
+      consultationFeePaise: number | null;
+      availableDays: string[];
+      startTime: string | null;
+      endTime: string | null;
+      slotDurationMinutes: number | null;
+      consultationMode: string | null;
+      message: string | null;
+      proposalStatus: string | null;
+      proposedFeePaise: number | null;
+      proposedAvailableDays: string[];
+      proposedStartTime: string | null;
+      proposedEndTime: string | null;
+      proposedSlotDurationMinutes: number | null;
+      proposedConsultationMode: string | null;
+      proposedMessage: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      specialties: Array<{ id: string; name: string }>;
+    }
+  >();
+
+  for (const row of rows) {
+    let request = requests.get(row.doctorId);
+    if (!request) {
+      request = {
+        doctorId: row.doctorId,
+        name: row.name,
+        qualification: row.qualification,
+        experienceYears: row.experienceYears,
+        imageUrl: row.imageUrl,
+        isVerified: row.isVerified,
+        associationStatus: row.associationStatus,
+        initiatedBy: row.initiatedBy,
+        consultationFeePaise: row.consultationFeePaise,
+        availableDays: row.availableDays,
+        startTime: row.startTime,
+        endTime: row.endTime,
+        slotDurationMinutes: row.slotDurationMinutes,
+        consultationMode: row.consultationMode,
+        message: row.message,
+        proposalStatus: row.proposalStatus,
+        proposedFeePaise: row.proposedFeePaise,
+        proposedAvailableDays: row.proposedAvailableDays,
+        proposedStartTime: row.proposedStartTime,
+        proposedEndTime: row.proposedEndTime,
+        proposedSlotDurationMinutes: row.proposedSlotDurationMinutes,
+        proposedConsultationMode: row.proposedConsultationMode,
+        proposedMessage: row.proposedMessage,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        specialties: [],
+      };
+      requests.set(row.doctorId, request);
+    }
+    if (
+      row.specialtyId &&
+      row.specialtyName &&
+      !request.specialties.some(({ id }) => id === row.specialtyId)
+    ) {
+      request.specialties.push({
+        id: row.specialtyId,
+        name: row.specialtyName,
+      });
+    }
+  }
+  return [...requests.values()];
 }
 
 export function registerPartnerRoutes(
@@ -564,6 +793,12 @@ export function registerPartnerRoutes(
           consultationFeePaise: doctorCentres.consultationFeePaise,
           timings: doctorCentres.timings,
           centreActive: doctorCentres.isActive,
+          associationStatus: doctorCentres.associationStatus,
+          availableDays: doctorCentres.availableDays,
+          startTime: doctorCentres.startTime,
+          endTime: doctorCentres.endTime,
+          slotDurationMinutes: doctorCentres.slotDurationMinutes,
+          consultationMode: doctorCentres.consultationMode,
           specialtyId: specialties.id,
           specialtyName: specialties.name,
         })
@@ -577,7 +812,15 @@ export function registerPartnerRoutes(
           specialties,
           eq(doctorSpecialties.specialtyId, specialties.id),
         )
-        .where(eq(doctorCentres.centreId, partner.centreId))
+        .where(
+          and(
+            eq(doctorCentres.centreId, partner.centreId),
+            eq(doctorCentres.associationStatus, "active"),
+            eq(doctorCentres.isActive, true),
+            eq(doctors.isPublished, true),
+            eq(doctors.isVerified, true),
+          ),
+        )
         .orderBy(asc(doctors.name)),
       database.db
         .select()
@@ -597,6 +840,12 @@ export function registerPartnerRoutes(
       consultationFeePaise: number | null;
       timings: string | null;
       centreActive: boolean;
+      associationStatus: string;
+      availableDays: string[];
+      startTime: string | null;
+      endTime: string | null;
+      slotDurationMinutes: number | null;
+      consultationMode: string | null;
       specialties: Array<{ id: string; name: string }>;
     }>();
     for (const row of doctorRows) {
@@ -613,6 +862,12 @@ export function registerPartnerRoutes(
           consultationFeePaise: row.consultationFeePaise,
           timings: row.timings,
           centreActive: row.centreActive,
+          associationStatus: row.associationStatus,
+          availableDays: row.availableDays,
+          startTime: row.startTime,
+          endTime: row.endTime,
+          slotDurationMinutes: row.slotDurationMinutes,
+          consultationMode: row.consultationMode,
           specialties: [],
         };
         doctorMap.set(row.id, doctor);
@@ -641,12 +896,414 @@ export function registerPartnerRoutes(
     };
   });
 
+  app.get<{
+    Querystring: { q?: string; specialty?: string; limit?: number; offset?: number };
+  }>(
+    "/api/partner/doctors/search",
+    { schema: doctorSearchSchema },
+    async (request, reply) => {
+      const partner = await requireApprovedPartner(request, reply, database);
+      if (!partner) return;
+      const filters = [
+        eq(doctorAccounts.status, "approved"),
+        eq(doctors.isPublished, true),
+        eq(doctors.isVerified, true),
+        eq(doctors.reviewStatus, "approved"),
+      ];
+      const query = request.query.q?.trim();
+      if (query) {
+        const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+        filters.push(
+          or(
+            ilike(doctors.name, pattern),
+            ilike(doctors.qualification, pattern),
+            ilike(specialties.name, pattern),
+          )!,
+        );
+      }
+      const specialty = request.query.specialty?.trim();
+      if (specialty) {
+        const pattern = `%${specialty.replace(/[\\%_]/g, "\\$&")}%`;
+        filters.push(
+          or(
+            ilike(specialties.name, pattern),
+            eq(specialties.slug, slugify(specialty)),
+          )!,
+        );
+      }
+      const limit = request.query.limit ?? 20;
+      const offset = request.query.offset ?? 0;
+      const rows = await database.db
+        .select({
+          id: doctors.id,
+          name: doctors.name,
+          qualification: doctors.qualification,
+          experienceYears: doctors.experienceYears,
+          imageUrl: doctors.imageUrl,
+          specialtyId: specialties.id,
+          specialtyName: specialties.name,
+          associationStatus: doctorCentres.associationStatus,
+        })
+        .from(doctorAccounts)
+        .innerJoin(doctors, eq(doctorAccounts.doctorId, doctors.id))
+        .leftJoin(doctorSpecialties, eq(doctorSpecialties.doctorId, doctors.id))
+        .leftJoin(specialties, eq(doctorSpecialties.specialtyId, specialties.id))
+        .leftJoin(
+          doctorCentres,
+          and(
+            eq(doctorCentres.doctorId, doctors.id),
+            eq(doctorCentres.centreId, partner.centreId),
+          ),
+        )
+        .where(and(...filters))
+        .orderBy(asc(doctors.name), asc(doctors.id))
+        .limit(limit + 1)
+        .offset(offset);
+
+      const hasMore = rows.length > limit;
+      const candidates = new Map<
+        string,
+        {
+          id: string;
+          name: string;
+          qualification: string | null;
+          experienceYears: number | null;
+          imageUrl: string | null;
+          associationStatus: string | null;
+          specialties: Array<{ id: string; name: string }>;
+        }
+      >();
+      for (const row of rows.slice(0, limit)) {
+        let doctor = candidates.get(row.id);
+        if (!doctor) {
+          doctor = {
+            id: row.id,
+            name: row.name,
+            qualification: row.qualification,
+            experienceYears: row.experienceYears,
+            imageUrl: row.imageUrl,
+            associationStatus: row.associationStatus,
+            specialties: [],
+          };
+          candidates.set(row.id, doctor);
+        }
+        if (
+          row.specialtyId &&
+          row.specialtyName &&
+          !doctor.specialties.some(({ id }) => id === row.specialtyId)
+        ) {
+          doctor.specialties.push({
+            id: row.specialtyId,
+            name: row.specialtyName,
+          });
+        }
+      }
+      return {
+        data: [...candidates.values()],
+        pagination: {
+          limit,
+          offset,
+          hasMore,
+        },
+      };
+    },
+  );
+
+  app.get("/api/partner/doctor-requests", async (request, reply) => {
+    const partner = await requireApprovedPartner(request, reply, database);
+    if (!partner) return;
+    const all = await loadPartnerAssociationRequests(
+      database,
+      partner.centreId,
+    );
+    return {
+      incoming: all.filter(
+        (association) =>
+          association.associationStatus === "pending_partner_review" &&
+          association.initiatedBy === "doctor",
+      ),
+      sent: all.filter(
+        (association) =>
+          association.associationStatus === "pending_doctor_approval" ||
+          association.proposalStatus === "pending_doctor_approval" ||
+          association.associationStatus === "rejected",
+      ),
+    };
+  });
+
+  app.post<{
+    Body: {
+      doctorId: string;
+    } & AssociationProposal;
+  }>(
+    "/api/partner/doctor-requests",
+    {
+      schema: doctorAssociationRequestSchema,
+      preHandler: requireOrigin,
+    },
+    async (request, reply) => {
+      const partner = await requireApprovedPartner(request, reply, database);
+      if (!partner) return;
+      const proposal = request.body;
+      const invalid = validateAssociationProposal(proposal);
+      if (invalid) return reply.code(400).send({ error: invalid });
+
+      const [centre] = await database.db
+        .select({ id: diagnosticCentres.id })
+        .from(diagnosticCentres)
+        .where(
+          and(
+            eq(diagnosticCentres.id, partner.centreId),
+            eq(diagnosticCentres.isActive, true),
+            eq(diagnosticCentres.reviewStatus, "approved"),
+          ),
+        )
+        .limit(1);
+      if (!centre) {
+        return reply.code(403).send({
+          error: "Your centre must be active and approved before inviting doctors.",
+        });
+      }
+      const [doctor] = await database.db
+        .select({ id: doctors.id })
+        .from(doctors)
+        .innerJoin(doctorAccounts, eq(doctorAccounts.doctorId, doctors.id))
+        .where(
+          and(
+            eq(doctors.id, proposal.doctorId),
+            eq(doctorAccounts.status, "approved"),
+            eq(doctors.reviewStatus, "approved"),
+            eq(doctors.isPublished, true),
+            eq(doctors.isVerified, true),
+          ),
+        )
+        .limit(1);
+      if (!doctor) {
+        return reply.code(404).send({
+          error: "Approved DocNet doctor profile not found.",
+        });
+      }
+
+      try {
+        const association = await database.db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select({
+              associationStatus: doctorCentres.associationStatus,
+            })
+            .from(doctorCentres)
+            .where(
+              and(
+                eq(doctorCentres.doctorId, proposal.doctorId),
+                eq(doctorCentres.centreId, partner.centreId),
+              ),
+            )
+            .for("update")
+            .limit(1);
+          if (
+            existing &&
+            !["rejected", "cancelled"].includes(existing.associationStatus)
+          ) {
+            return null;
+          }
+          const values = {
+            associationStatus: "pending_doctor_approval",
+            initiatedBy: "partner",
+            consultationFeePaise: null,
+            availableDays: [],
+            startTime: null,
+            endTime: null,
+            slotDurationMinutes: null,
+            consultationMode: null,
+            timings: null,
+            message: null,
+            proposalStatus: null,
+            proposedFeePaise: proposal.consultationFeePaise,
+            proposedAvailableDays: proposal.availableDays,
+            proposedStartTime: proposal.startTime,
+            proposedEndTime: proposal.endTime,
+            proposedSlotDurationMinutes: proposal.slotDurationMinutes,
+            proposedConsultationMode: proposal.consultationMode,
+            proposedMessage: proposal.message?.trim() || null,
+            partnerReviewedAt: new Date(),
+            doctorApprovedAt: null,
+            rejectedAt: null,
+            rejectionReason: null,
+            isActive: false,
+            updatedAt: new Date(),
+          };
+          if (existing) {
+            const [updated] = await tx
+              .update(doctorCentres)
+              .set(values)
+              .where(
+                and(
+                  eq(doctorCentres.doctorId, proposal.doctorId),
+                  eq(doctorCentres.centreId, partner.centreId),
+                  inArray(doctorCentres.associationStatus, [
+                    "rejected",
+                    "cancelled",
+                  ]),
+                ),
+              )
+              .returning({ doctorId: doctorCentres.doctorId });
+            return updated ?? null;
+          }
+          const [created] = await tx
+            .insert(doctorCentres)
+            .values({
+              doctorId: proposal.doctorId,
+              centreId: partner.centreId,
+              ...values,
+            })
+            .returning({ doctorId: doctorCentres.doctorId });
+          return created ?? null;
+        });
+        if (!association) {
+          return reply.code(409).send({
+            error: "An active or pending association already exists.",
+          });
+        }
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          return reply.code(409).send({
+            error: "An active or pending association already exists.",
+          });
+        }
+        throw error;
+      }
+      return reply.code(201).send({ status: "pending_doctor_approval" });
+    },
+  );
+
+  app.put<{
+    Params: { doctorId: string };
+    Body: AssociationProposal;
+  }>(
+    "/api/partner/doctor-requests/:doctorId/proposal",
+    {
+      schema: { params: { ...idParamsSchema, required: ["doctorId"], properties: { doctorId: { type: "string", format: "uuid" } } }, ...proposalSchema },
+      preHandler: requireOrigin,
+    },
+    async (request, reply) => {
+      const partner = await requireApprovedPartner(request, reply, database);
+      if (!partner) return;
+      const invalid = validateAssociationProposal(request.body);
+      if (invalid) return reply.code(400).send({ error: invalid });
+      const proposal = request.body;
+      const updated = await database.db.transaction(async (tx) => {
+        const proposalValues = {
+          proposedFeePaise: proposal.consultationFeePaise,
+          proposedAvailableDays: proposal.availableDays,
+          proposedStartTime: proposal.startTime,
+          proposedEndTime: proposal.endTime,
+          proposedSlotDurationMinutes: proposal.slotDurationMinutes,
+          proposedConsultationMode: proposal.consultationMode,
+          proposedMessage: proposal.message?.trim() || null,
+          partnerReviewedAt: new Date(),
+          rejectedAt: null,
+          rejectionReason: null,
+          updatedAt: new Date(),
+        };
+        const [active] = await tx
+          .update(doctorCentres)
+          .set({
+            ...proposalValues,
+            proposalStatus: "pending_doctor_approval",
+          })
+          .where(
+            and(
+              eq(doctorCentres.doctorId, request.params.doctorId),
+              eq(doctorCentres.centreId, partner.centreId),
+              eq(doctorCentres.associationStatus, "active"),
+            ),
+          )
+          .returning({ doctorId: doctorCentres.doctorId });
+        if (active) return active;
+        const [pending] = await tx
+          .update(doctorCentres)
+          .set({
+            ...proposalValues,
+            associationStatus: "pending_doctor_approval",
+            proposalStatus: null,
+            isActive: false,
+            doctorApprovedAt: null,
+          })
+          .where(
+            and(
+              eq(doctorCentres.doctorId, request.params.doctorId),
+              eq(doctorCentres.centreId, partner.centreId),
+              inArray(doctorCentres.associationStatus, [
+                "pending_partner_review",
+                "pending_doctor_approval",
+              ]),
+            ),
+          )
+          .returning({ doctorId: doctorCentres.doctorId });
+        return pending ?? null;
+      });
+      if (!updated) {
+        return reply.code(409).send({
+          error: "This association is no longer awaiting a proposal.",
+        });
+      }
+      return { status: "pending_doctor_approval" };
+    },
+  );
+
+  app.post<{
+    Params: { doctorId: string };
+    Body: { reason: string | null };
+  }>(
+    "/api/partner/doctor-requests/:doctorId/reject",
+    {
+      schema: {
+        params: {
+          type: "object",
+          additionalProperties: false,
+          required: ["doctorId"],
+          properties: { doctorId: { type: "string", format: "uuid" } },
+        },
+        ...rejectRequestSchema,
+      },
+      preHandler: requireOrigin,
+    },
+    async (request, reply) => {
+      const partner = await requireApprovedPartner(request, reply, database);
+      if (!partner) return;
+      const [rejected] = await database.db
+        .update(doctorCentres)
+        .set({
+          associationStatus: "rejected",
+          isActive: false,
+          rejectedAt: new Date(),
+          rejectionReason: request.body.reason?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(doctorCentres.doctorId, request.params.doctorId),
+            eq(doctorCentres.centreId, partner.centreId),
+            eq(doctorCentres.associationStatus, "pending_partner_review"),
+            eq(doctorCentres.initiatedBy, "doctor"),
+          ),
+        )
+        .returning({ doctorId: doctorCentres.doctorId });
+      if (!rejected) {
+        return reply.code(409).send({
+          error: "This request is no longer awaiting partner review.",
+        });
+      }
+      return { status: "rejected" };
+    },
+  );
+
   app.put<{
     Body: {
       name: string;
       address: string;
       phoneNumbers: string[];
       imageUrl: string | null;
+      openingHours: CentreOpeningHours;
     };
   }>(
     "/api/partner/centre",
@@ -654,8 +1311,25 @@ export function registerPartnerRoutes(
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      if (!validateImageUrl(request.body.imageUrl)) {
-        return reply.code(400).send({ error: "Centre image URL must use HTTPS." });
+      let preserveExistingImageUrl = false;
+      if (!isAllowedImageUrl(request.body.imageUrl)) {
+        const [currentCentre] = await database.db
+          .select({ imageUrl: diagnosticCentres.imageUrl })
+          .from(diagnosticCentres)
+          .where(eq(diagnosticCentres.id, partner.centreId))
+          .limit(1);
+        preserveExistingImageUrl =
+          currentCentre?.imageUrl === request.body.imageUrl;
+        if (!preserveExistingImageUrl) {
+          return reply.code(400).send({
+            error: "Centre image URL must use HTTPS.",
+          });
+        }
+      }
+      if (!hasChronologicalOpeningHours(request.body.openingHours)) {
+        return reply.code(400).send({
+          error: "Closing time must be after opening time for each open day.",
+        });
       }
       await database.db
         .update(diagnosticCentres)
@@ -663,7 +1337,10 @@ export function registerPartnerRoutes(
           name: request.body.name.trim(),
           address: request.body.address.trim(),
           phoneNumbers: request.body.phoneNumbers.map((phone) => phone.trim()),
-          imageUrl: request.body.imageUrl,
+          ...(preserveExistingImageUrl
+            ? {}
+            : { imageUrl: request.body.imageUrl }),
+          openingHours: request.body.openingHours,
           isActive: false,
           reviewStatus: "pending",
           sourceNote: "Partner profile changes pending DocNet review.",
@@ -674,173 +1351,30 @@ export function registerPartnerRoutes(
     },
   );
 
-  app.post<{
-    Body: {
-      name: string;
-      specialty: string;
-      qualification: string | null;
-      experienceYears: number | null;
-      imageUrl: string | null;
-      consultationFeePaise: number | null;
-      timings: string | null;
-    };
-  }>(
+  app.post(
     "/api/partner/doctors",
-    { schema: doctorSchema, preHandler: requireOrigin },
+    { preHandler: requireOrigin },
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      if (!validateImageUrl(request.body.imageUrl)) {
-        return reply.code(400).send({ error: "Doctor image URL must use HTTPS." });
-      }
-      const specialtyName = request.body.specialty.trim();
-      const specialtySlug = slugify(specialtyName);
-      if (!specialtySlug) {
-        return reply.code(400).send({ error: "Enter a valid speciality." });
-      }
-
-      const created = await database.db.transaction(async (tx) => {
-        let [specialty] = await tx
-          .select()
-          .from(specialties)
-          .where(eq(specialties.slug, specialtySlug))
-          .limit(1);
-        if (!specialty) {
-          [specialty] = await tx
-            .insert(specialties)
-            .values({ name: specialtyName, slug: specialtySlug })
-            .returning();
-        }
-        if (!specialty) throw new Error("Could not save doctor speciality.");
-
-        const [doctor] = await tx
-          .insert(doctors)
-          .values({
-            name: request.body.name.trim(),
-            qualification: request.body.qualification?.trim() || null,
-            experienceYears: request.body.experienceYears,
-            imageUrl: request.body.imageUrl,
-            createdByPartnerAccountId: partner.accountId,
-            isPublished: false,
-            isVerified: false,
-            reviewStatus: "pending",
-          })
-          .returning({ id: doctors.id });
-        if (!doctor) throw new Error("Could not create doctor listing.");
-
-        await tx.insert(doctorSpecialties).values({
-          doctorId: doctor.id,
-          specialtyId: specialty.id,
-        });
-        await tx.insert(doctorCentres).values({
-          doctorId: doctor.id,
-          centreId: partner.centreId,
-          consultationFeePaise: request.body.consultationFeePaise,
-          timings: request.body.timings?.trim() || null,
-          isActive: false,
-        });
-        return doctor;
-      });
-      return reply.code(201).send({
-        doctorId: created.id,
-        status: "pending_review",
+      return reply.code(410).send({
+        error: "Direct doctor creation is disabled. Find an approved DocNet doctor and send an association request.",
       });
     },
   );
 
-  app.put<{
-    Params: { id: string };
-    Body: {
-      name: string;
-      specialty: string;
-      qualification: string | null;
-      experienceYears: number | null;
-      imageUrl: string | null;
-      consultationFeePaise: number | null;
-      timings: string | null;
-    };
-  }>(
+  app.put<{ Params: { id: string } }>(
     "/api/partner/doctors/:id",
     {
-      schema: { params: idParamsSchema, ...doctorSchema },
+      schema: { params: idParamsSchema },
       preHandler: requireOrigin,
     },
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      if (!validateImageUrl(request.body.imageUrl)) {
-        return reply.code(400).send({ error: "Doctor image URL must use HTTPS." });
-      }
-      const [ownedDoctor] = await database.db
-        .select({ id: doctors.id })
-        .from(doctors)
-        .innerJoin(doctorCentres, eq(doctorCentres.doctorId, doctors.id))
-        .where(
-          and(
-            eq(doctors.id, request.params.id),
-            eq(doctors.createdByPartnerAccountId, partner.accountId),
-            eq(doctorCentres.centreId, partner.centreId),
-          ),
-        )
-        .limit(1);
-      if (!ownedDoctor) {
-        return reply.code(404).send({ error: "Doctor listing not found." });
-      }
-
-      const specialtyName = request.body.specialty.trim();
-      const specialtySlug = slugify(specialtyName);
-      if (!specialtySlug) {
-        return reply.code(400).send({ error: "Enter a valid speciality." });
-      }
-      await database.db.transaction(async (tx) => {
-        let [specialty] = await tx
-          .select()
-          .from(specialties)
-          .where(eq(specialties.slug, specialtySlug))
-          .limit(1);
-        if (!specialty) {
-          [specialty] = await tx
-            .insert(specialties)
-            .values({ name: specialtyName, slug: specialtySlug })
-            .returning();
-        }
-        if (!specialty) throw new Error("Could not save doctor speciality.");
-        await tx
-          .update(doctors)
-          .set({
-            name: request.body.name.trim(),
-            qualification: request.body.qualification?.trim() || null,
-            experienceYears: request.body.experienceYears,
-            imageUrl: request.body.imageUrl,
-            isPublished: false,
-            isVerified: false,
-            reviewStatus: "pending",
-            updatedAt: new Date(),
-          })
-          .where(eq(doctors.id, ownedDoctor.id));
-        await tx
-          .delete(doctorSpecialties)
-          .where(eq(doctorSpecialties.doctorId, ownedDoctor.id));
-        await tx.insert(doctorSpecialties).values({
-          doctorId: ownedDoctor.id,
-          specialtyId: specialty.id,
-        });
-        await tx
-          .update(doctorCentres)
-          .set({
-            consultationFeePaise: request.body.consultationFeePaise,
-            timings: request.body.timings?.trim() || null,
-            isActive: false,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(doctorCentres.doctorId, ownedDoctor.id),
-              eq(doctorCentres.centreId, partner.centreId),
-            ),
-          );
+      return reply.code(410).send({
+        error: "Doctor profile edits are managed by the doctor. Submit association terms for doctor approval instead.",
       });
-      return { status: "pending_review" };
     },
   );
 
@@ -850,26 +1384,22 @@ export function registerPartnerRoutes(
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      const [ownedDoctor] = await database.db
-        .select({ id: doctors.id })
-        .from(doctors)
-        .where(
-          and(
-            eq(doctors.id, request.params.id),
-            eq(doctors.createdByPartnerAccountId, partner.accountId),
-          ),
-        )
-        .limit(1);
-      if (!ownedDoctor) {
-        return reply.code(404).send({ error: "Doctor listing not found." });
-      }
       const removed = await database.db
         .update(doctorCentres)
-        .set({ isActive: false, updatedAt: new Date() })
+        .set({
+          associationStatus: "cancelled",
+          isActive: false,
+          updatedAt: new Date(),
+        })
         .where(
           and(
             eq(doctorCentres.doctorId, request.params.id),
             eq(doctorCentres.centreId, partner.centreId),
+            inArray(doctorCentres.associationStatus, [
+              "pending_partner_review",
+              "pending_doctor_approval",
+              "active",
+            ]),
           ),
         )
         .returning({ doctorId: doctorCentres.doctorId });
@@ -886,8 +1416,10 @@ export function registerPartnerRoutes(
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      if (!validateImageUrl(request.body.imageUrl)) {
-        return reply.code(400).send({ error: "Service image URL must use HTTPS." });
+      if (!isAllowedImageUrl(request.body.imageUrl)) {
+        return reply.code(400).send({
+          error: "Service image URL must use HTTPS.",
+        });
       }
       const [service] = await database.db
         .insert(diagnosticCentreServices)
@@ -921,8 +1453,10 @@ export function registerPartnerRoutes(
     async (request, reply) => {
       const partner = await requireApprovedPartner(request, reply, database);
       if (!partner) return;
-      if (!validateImageUrl(request.body.imageUrl)) {
-        return reply.code(400).send({ error: "Service image URL must use HTTPS." });
+      if (!isAllowedImageUrl(request.body.imageUrl)) {
+        return reply.code(400).send({
+          error: "Service image URL must use HTTPS.",
+        });
       }
       const [service] = await database.db
         .update(diagnosticCentreServices)
@@ -982,7 +1516,7 @@ export function registerPartnerRoutes(
       if (!partner) return;
       if (!config.imageStorage) {
         return reply.code(503).send({
-          error: "Image storage is not configured. Contact DocNet support.",
+          error: "S3 image storage is not configured.",
         });
       }
       const file = await request.file();
@@ -999,36 +1533,15 @@ export function registerPartnerRoutes(
       if (body.length > uploadLimitBytes) {
         return reply.code(413).send({ error: "Images must be 5 MB or smaller." });
       }
-      const key = `centres/${partner.centreId}/${randomUUID()}.${extension}`;
-      const client = new S3Client({
-        region: config.imageStorage.region,
-        ...(config.imageStorage.endpoint
-          ? {
-              endpoint: config.imageStorage.endpoint,
-              forcePathStyle: true,
-            }
-          : {}),
-        credentials: {
-          accessKeyId: config.imageStorage.accessKeyId,
-          secretAccessKey: config.imageStorage.secretAccessKey,
-        },
-      });
-      try {
-        await client.send(
-          new PutObjectCommand({
-            Bucket: config.imageStorage.bucket,
-            Key: key,
-            Body: body,
-            ContentType: file.mimetype,
-            CacheControl: "public, max-age=31536000, immutable",
-          }),
-        );
-      } finally {
-        client.destroy();
-      }
-      const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+      const key = createImageKey(`centres/${partner.centreId}`, extension);
+      const imageUrl = await uploadImage(
+        config.imageStorage,
+        key,
+        body,
+        file.mimetype,
+      );
       return reply.code(201).send({
-        imageUrl: `${config.imageStorage.publicBaseUrl}/${encodedKey}`,
+        imageUrl,
       });
     },
   );

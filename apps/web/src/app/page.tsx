@@ -11,12 +11,12 @@ import Link from "next/link";
 import { AuthDialog } from "@/components/auth-dialog";
 import { LocationIndicator } from "@/components/location-indicator";
 import { ResponsiveNavigation } from "@/components/responsive-navigation";
-import doctorCarouselStyles from "./doctor-carousel.module.css";
+import doctorCarouselStyles from "@/features/doctors/doctor-carousel.module.css";
 import {
   loadPatientSession,
   signOutPatient,
   type PatientAccount,
-} from "@/lib/auth";
+} from "@/services/auth";
 import {
   fetchDiagnosticCentres,
   fetchDoctors,
@@ -24,7 +24,7 @@ import {
   type DirectoryDoctor,
   type DirectoryCentre,
   type DirectoryLocation,
-} from "@/lib/directory";
+} from "@/services/directory";
 
 type IconName =
   | "arrow"
@@ -920,7 +920,7 @@ export default function Home() {
         </div>
         <div className="footer-bottom">
           <span>© 2026 DocNet. Better connections for better healthcare.</span>
-          <span>Sample website preview · No live bookings are made</span>
+          <span>Appointment requests require centre confirmation</span>
         </div>
       </footer>
 

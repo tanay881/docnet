@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, asc, eq, gt } from "drizzle-orm";
-import type { ApiConfig } from "../config.js";
-import type { createDatabase } from "../db/client.js";
+import type { ApiConfig } from "../../config/config.js";
+import type { createDatabase } from "../../db/client.js";
 import {
   adminAccounts,
   adminSessions,
@@ -14,7 +14,7 @@ import {
   locations,
   partnerAccounts,
   specialties,
-} from "../db/schema.js";
+} from "../../db/schema.js";
 import {
   createSessionToken,
   hashSessionToken,
@@ -393,6 +393,307 @@ export function registerAdminRoutes(
     };
   });
 
+  app.get("/api/admin/directory", async (request, reply) => {
+    const admin = await requireAdmin(request, reply, database);
+    if (!admin) return;
+
+    const [
+      doctorRows,
+      specialtyRows,
+      centreRows,
+      associationRows,
+      partnerRows,
+      serviceRows,
+    ] = await Promise.all([
+      database.db
+        .select({
+          id: doctors.id,
+          name: doctors.name,
+          qualification: doctors.qualification,
+          experienceYears: doctors.experienceYears,
+          imageUrl: doctors.imageUrl,
+          reviewStatus: doctors.reviewStatus,
+          isPublished: doctors.isPublished,
+          isVerified: doctors.isVerified,
+          isDemo: doctors.isDemo,
+          createdAt: doctors.createdAt,
+          accountName: doctorAccounts.fullName,
+          accountEmail: doctorAccounts.email,
+          accountStatus: doctorAccounts.status,
+        })
+        .from(doctors)
+        .leftJoin(doctorAccounts, eq(doctorAccounts.doctorId, doctors.id))
+        .orderBy(asc(doctors.name)),
+      database.db
+        .select({
+          doctorId: doctorSpecialties.doctorId,
+          name: specialties.name,
+        })
+        .from(doctorSpecialties)
+        .innerJoin(
+          specialties,
+          eq(doctorSpecialties.specialtyId, specialties.id),
+        )
+        .orderBy(asc(specialties.name)),
+      database.db
+        .select({
+          id: diagnosticCentres.id,
+          name: diagnosticCentres.name,
+          address: diagnosticCentres.address,
+          phoneNumbers: diagnosticCentres.phoneNumbers,
+          imageUrl: diagnosticCentres.imageUrl,
+          reviewStatus: diagnosticCentres.reviewStatus,
+          isActive: diagnosticCentres.isActive,
+          isDemo: diagnosticCentres.isDemo,
+          createdAt: diagnosticCentres.createdAt,
+          location: locations.name,
+          city: locations.city,
+          state: locations.state,
+        })
+        .from(diagnosticCentres)
+        .innerJoin(locations, eq(diagnosticCentres.locationId, locations.id))
+        .orderBy(asc(diagnosticCentres.name)),
+      database.db
+        .select({
+          doctorId: doctorCentres.doctorId,
+          centreId: doctorCentres.centreId,
+          associationStatus: doctorCentres.associationStatus,
+          isActive: doctorCentres.isActive,
+          consultationFeePaise: doctorCentres.consultationFeePaise,
+          timings: doctorCentres.timings,
+          availableDays: doctorCentres.availableDays,
+          startTime: doctorCentres.startTime,
+          endTime: doctorCentres.endTime,
+          slotDurationMinutes: doctorCentres.slotDurationMinutes,
+          consultationMode: doctorCentres.consultationMode,
+          doctorName: doctors.name,
+          doctorQualification: doctors.qualification,
+          doctorReviewStatus: doctors.reviewStatus,
+          doctorIsPublished: doctors.isPublished,
+          centreName: diagnosticCentres.name,
+          centreReviewStatus: diagnosticCentres.reviewStatus,
+          centreIsActive: diagnosticCentres.isActive,
+          location: locations.name,
+          city: locations.city,
+        })
+        .from(doctorCentres)
+        .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
+        .innerJoin(
+          diagnosticCentres,
+          eq(doctorCentres.centreId, diagnosticCentres.id),
+        )
+        .innerJoin(locations, eq(diagnosticCentres.locationId, locations.id))
+        .orderBy(asc(diagnosticCentres.name), asc(doctors.name)),
+      database.db
+        .select({
+          centreId: partnerAccounts.centreId,
+          fullName: partnerAccounts.fullName,
+          email: partnerAccounts.email,
+          status: partnerAccounts.status,
+        })
+        .from(partnerAccounts)
+        .orderBy(asc(partnerAccounts.fullName)),
+      database.db
+        .select({
+          id: diagnosticCentreServices.id,
+          centreId: diagnosticCentreServices.centreId,
+          name: diagnosticCentreServices.name,
+          description: diagnosticCentreServices.description,
+          pricePaise: diagnosticCentreServices.pricePaise,
+          imageUrl: diagnosticCentreServices.imageUrl,
+          reviewStatus: diagnosticCentreServices.reviewStatus,
+          isActive: diagnosticCentreServices.isActive,
+          createdAt: diagnosticCentreServices.createdAt,
+          centreName: diagnosticCentres.name,
+          location: locations.name,
+          city: locations.city,
+        })
+        .from(diagnosticCentreServices)
+        .innerJoin(
+          diagnosticCentres,
+          eq(diagnosticCentreServices.centreId, diagnosticCentres.id),
+        )
+        .innerJoin(locations, eq(diagnosticCentres.locationId, locations.id))
+        .orderBy(asc(diagnosticCentreServices.name)),
+    ]);
+
+    type DoctorCentreSummary = {
+      id: string;
+      name: string;
+      location: string;
+      city: string;
+      reviewStatus: string;
+      isCentreActive: boolean;
+      associationStatus: string;
+      isActive: boolean;
+      consultationFeePaise: number | null;
+      timings: string | null;
+      availableDays: string[];
+      startTime: string | null;
+      endTime: string | null;
+      slotDurationMinutes: number | null;
+      consultationMode: string | null;
+    };
+    type DoctorDirectoryEntry = (typeof doctorRows)[number] & {
+      specialties: string[];
+      activeCentreCount: number;
+      totalCentreCount: number;
+      bookingCount: null;
+      centres: DoctorCentreSummary[];
+    };
+    type CentreDoctorSummary = {
+      id: string;
+      name: string;
+      qualification: string | null;
+      specialties: string[];
+      associationStatus: string;
+      isActive: boolean;
+      consultationFeePaise: number | null;
+      timings: string | null;
+      availableDays: string[];
+      startTime: string | null;
+      endTime: string | null;
+      slotDurationMinutes: number | null;
+      consultationMode: string | null;
+    };
+    type CentreDirectoryEntry = (typeof centreRows)[number] & {
+      activeDoctorCount: number;
+      totalDoctorCount: number;
+      activeServiceCount: number;
+      totalServiceCount: number;
+      bookingCount: null;
+      partners: Array<{
+        fullName: string;
+        email: string;
+        status: string;
+      }>;
+      doctors: CentreDoctorSummary[];
+      services: Array<{
+        id: string;
+        name: string;
+        pricePaise: number | null;
+        reviewStatus: string;
+        isActive: boolean;
+      }>;
+    };
+
+    const doctorMap = new Map<string, DoctorDirectoryEntry>();
+    for (const row of doctorRows) {
+      doctorMap.set(row.id, {
+        ...row,
+        specialties: [],
+        activeCentreCount: 0,
+        totalCentreCount: 0,
+        bookingCount: null,
+        centres: [],
+      });
+    }
+
+    const centreMap = new Map<string, CentreDirectoryEntry>();
+    for (const row of centreRows) {
+      centreMap.set(row.id, {
+        ...row,
+        activeDoctorCount: 0,
+        totalDoctorCount: 0,
+        activeServiceCount: 0,
+        totalServiceCount: 0,
+        bookingCount: null,
+        partners: [],
+        doctors: [],
+        services: [],
+      });
+    }
+
+    for (const row of specialtyRows) {
+      const doctor = doctorMap.get(row.doctorId);
+      if (doctor && !doctor.specialties.includes(row.name)) {
+        doctor.specialties.push(row.name);
+      }
+    }
+
+    for (const row of associationRows) {
+      const doctor = doctorMap.get(row.doctorId);
+      const centre = centreMap.get(row.centreId);
+      if (!doctor || !centre) continue;
+
+      const patientVisible =
+        row.associationStatus === "active" &&
+        row.isActive &&
+        row.centreIsActive &&
+        row.centreReviewStatus === "approved" &&
+        row.doctorIsPublished &&
+        row.doctorReviewStatus === "approved";
+
+      doctor.centres.push({
+        id: row.centreId,
+        name: row.centreName,
+        location: row.location,
+        city: row.city,
+        reviewStatus: row.centreReviewStatus,
+        isCentreActive: row.centreIsActive,
+        associationStatus: row.associationStatus,
+        isActive: row.isActive,
+        consultationFeePaise: row.consultationFeePaise,
+        timings: row.timings,
+        availableDays: row.availableDays,
+        startTime: row.startTime,
+        endTime: row.endTime,
+        slotDurationMinutes: row.slotDurationMinutes,
+        consultationMode: row.consultationMode,
+      });
+      doctor.totalCentreCount += 1;
+      if (patientVisible) doctor.activeCentreCount += 1;
+
+      centre.doctors.push({
+        id: row.doctorId,
+        name: row.doctorName,
+        qualification: row.doctorQualification,
+        specialties: doctor.specialties,
+        associationStatus: row.associationStatus,
+        isActive: row.isActive,
+        consultationFeePaise: row.consultationFeePaise,
+        timings: row.timings,
+        availableDays: row.availableDays,
+        startTime: row.startTime,
+        endTime: row.endTime,
+        slotDurationMinutes: row.slotDurationMinutes,
+        consultationMode: row.consultationMode,
+      });
+      centre.totalDoctorCount += 1;
+      if (patientVisible) centre.activeDoctorCount += 1;
+    }
+
+    for (const row of partnerRows) {
+      centreMap.get(row.centreId)?.partners.push({
+        fullName: row.fullName,
+        email: row.email,
+        status: row.status,
+      });
+    }
+
+    for (const row of serviceRows) {
+      const centre = centreMap.get(row.centreId);
+      if (!centre) continue;
+      centre.services.push({
+        id: row.id,
+        name: row.name,
+        pricePaise: row.pricePaise,
+        reviewStatus: row.reviewStatus,
+        isActive: row.isActive,
+      });
+      centre.totalServiceCount += 1;
+      if (row.isActive && row.reviewStatus === "approved") {
+        centre.activeServiceCount += 1;
+      }
+    }
+
+    return {
+      doctors: [...doctorMap.values()],
+      centres: [...centreMap.values()],
+      services: serviceRows,
+    };
+  });
+
   app.post<{
     Params: { id: string };
     Body: { decision: ReviewDecision };
@@ -488,7 +789,12 @@ export function registerAdminRoutes(
         await tx
           .update(doctorCentres)
           .set({ isActive: approved, updatedAt: new Date() })
-          .where(eq(doctorCentres.doctorId, doctor.id));
+          .where(
+            and(
+              eq(doctorCentres.doctorId, doctor.id),
+              eq(doctorCentres.associationStatus, "active"),
+            ),
+          );
         await tx
           .update(doctorAccounts)
           .set({

@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import type { ApiConfig } from "../config.js";
+import type { ApiConfig } from "../config/config.js";
 import * as schema from "./schema.js";
 
 export function createDatabase(databaseUrl: string) {

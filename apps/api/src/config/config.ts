@@ -9,8 +9,8 @@ export type ApiConfig = {
   imageStorage: {
     region: string;
     bucket: string;
-    accessKeyId: string;
-    secretAccessKey: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
     publicBaseUrl: string;
     endpoint?: string;
   } | null;
@@ -29,7 +29,10 @@ function parsePort(value: string | undefined): number {
   return port;
 }
 
-function parseWebOrigins(value: string | undefined): string[] {
+function parseWebOrigins(
+  value: string | undefined,
+  isProduction: boolean,
+): string[] {
   const origins = (value ?? "http://localhost:3001")
     .split(",")
     .map((origin) => origin.trim())
@@ -55,7 +58,18 @@ function parseWebOrigins(value: string | undefined): string[] {
     }
   }
 
-  return [...new Set(origins)];
+  const allowedOrigins = new Set(origins);
+  if (!isProduction) {
+    for (const origin of origins) {
+      const url = new URL(origin);
+      if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+        url.hostname = url.hostname === "localhost" ? "127.0.0.1" : "localhost";
+        allowedOrigins.add(url.origin);
+      }
+    }
+  }
+
+  return [...allowedOrigins];
 }
 
 function parseDatabaseUrl(value: string | undefined): string {
@@ -126,15 +140,15 @@ function parseImageStorage(
   const configured = Object.values(values).some(Boolean);
   if (!configured) return null;
 
-  if (
-    !values.region ||
-    !values.bucket ||
-    !values.accessKeyId ||
-    !values.secretAccessKey ||
-    !values.publicBaseUrl
-  ) {
+  if (Boolean(values.accessKeyId) !== Boolean(values.secretAccessKey)) {
     throw new Error(
-      "Configure S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and S3_PUBLIC_BASE_URL together.",
+      "Set both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or leave both empty to use AWS role credentials.",
+    );
+  }
+
+  if (!values.region || !values.bucket || !values.publicBaseUrl) {
+    throw new Error(
+      "Configure S3_REGION, S3_BUCKET, and S3_PUBLIC_BASE_URL to enable image storage.",
     );
   }
 
@@ -156,9 +170,13 @@ function parseImageStorage(
   return {
     region: values.region,
     bucket: values.bucket,
-    accessKeyId: values.accessKeyId,
-    secretAccessKey: values.secretAccessKey,
     publicBaseUrl: values.publicBaseUrl.replace(/\/+$/, ""),
+    ...(values.accessKeyId && values.secretAccessKey
+      ? {
+          accessKeyId: values.accessKeyId,
+          secretAccessKey: values.secretAccessKey,
+        }
+      : {}),
     ...(values.endpoint ? { endpoint: values.endpoint } : {}),
   };
 }
@@ -172,7 +190,7 @@ export function loadConfig(
   return {
     host,
     port: parsePort(environment.API_PORT),
-    webOrigins: parseWebOrigins(environment.WEB_ORIGIN),
+    webOrigins: parseWebOrigins(environment.WEB_ORIGIN, isProduction),
     databaseUrl: parseDatabaseUrl(environment.DATABASE_URL),
     authSecret: parseAuthSecret(environment.AUTH_SECRET, isProduction),
     isProduction,

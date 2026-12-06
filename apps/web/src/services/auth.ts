@@ -1,6 +1,7 @@
 export type PatientAccount = {
   id: string;
   fullName: string;
+  imageUrl: string | null;
   email: string | null;
   phone: string | null;
   emailVerified: boolean;
@@ -104,4 +105,27 @@ export function verifyPhoneCode(input: {
 
 export async function signOutPatient(): Promise<void> {
   await requestAuth("logout", {});
+}
+
+export async function uploadPatientImage(file: File): Promise<string> {
+  const formData = new FormData();
+  formData.append("image", file);
+  const response = await fetch("/api/auth/images", {
+    method: "POST",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+    body: formData,
+  });
+  let result: { imageUrl?: string; error?: string };
+  try {
+    result = (await response.json()) as typeof result;
+  } catch {
+    throw new Error("The image service returned an unreadable response.");
+  }
+  if (!response.ok || !result.imageUrl) {
+    throw new Error(
+      result.error ?? `Image upload failed (${response.status}).`,
+    );
+  }
+  return result.imageUrl;
 }

@@ -5,14 +5,19 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   DoctorRequestError,
+  loadDoctorPartnerRequests,
   loadDoctorProfile,
   loadDoctorSession,
   saveDoctorProfile,
   signOutDoctor,
   uploadDoctorImage,
   type DoctorAccount,
+  type DoctorPartnerAssociation,
   type DoctorProfile,
-} from "@/lib/doctor";
+} from "@/services/doctor";
+import DoctorCentreAssociations, {
+  type DoctorAssociationView,
+} from "@/features/doctors/doctor-centre-associations";
 
 function reviewLabel(profile: DoctorProfile | null): string {
   if (!profile) return "Profile not submitted";
@@ -23,10 +28,21 @@ function reviewLabel(profile: DoctorProfile | null): string {
     : "Approved — centre connection needed";
 }
 
-export default function DoctorDashboard() {
+export default function DoctorDashboard({
+  section = "overview",
+  associationView = "active",
+}: {
+  section?: "overview" | "profile" | "centres";
+  associationView?: DoctorAssociationView;
+}) {
   const router = useRouter();
   const [account, setAccount] = useState<DoctorAccount | null>(null);
   const [profile, setProfile] = useState<DoctorProfile | null>(null);
+  const [associationSummary, setAssociationSummary] = useState<{
+    doctorId: string;
+    requests?: DoctorPartnerAssociation[];
+    error?: string;
+  } | null>(null);
   const [name, setName] = useState("");
   const [specialty, setSpecialty] = useState("");
   const [qualification, setQualification] = useState("");
@@ -84,6 +100,45 @@ export default function DoctorDashboard() {
       active = false;
     };
   }, [router]);
+
+  useEffect(() => {
+    if (
+      section !== "overview" ||
+      account?.status !== "approved" ||
+      !account.doctorId ||
+      profile?.reviewStatus !== "approved"
+    ) {
+      return;
+    }
+
+    let active = true;
+    const doctorId = account.doctorId;
+    loadDoctorPartnerRequests()
+      .then((requests) => {
+        if (active) setAssociationSummary({ doctorId, requests });
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setAssociationSummary({
+            doctorId,
+            error:
+              cause instanceof Error
+                ? cause.message
+                : "Could not load centre association counts.",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    account?.doctorId,
+    account?.status,
+    profile?.isPublished,
+    profile?.reviewStatus,
+    section,
+  ]);
 
   useEffect(
     () => () => {
@@ -162,6 +217,22 @@ export default function DoctorDashboard() {
     }
   };
 
+  const canManageAssociations =
+    account?.status === "approved" &&
+    profile?.reviewStatus === "approved";
+  const currentAssociationSummary =
+    account?.doctorId && associationSummary?.doctorId === account.doctorId
+      ? associationSummary
+      : null;
+  const activeCentreCount = currentAssociationSummary?.requests?.filter(
+    (association) => association.associationStatus === "active",
+  ).length;
+  const requestsNeedingReview = currentAssociationSummary?.requests?.filter(
+    (association) =>
+      association.associationStatus === "pending_doctor_approval" ||
+      association.proposalStatus === "pending_doctor_approval",
+  ).length;
+
   return (
     <main className="partner-page doctor-dashboard-page">
       <header className="partner-dashboard-header">
@@ -192,170 +263,335 @@ export default function DoctorDashboard() {
           Loading your profile…
         </p>
       ) : (
-        <div className="doctor-dashboard-content">
-          <section className="doctor-dashboard-heading">
-            <div>
-              <p className="section-kicker">DOCTOR WORKSPACE</p>
-              <h1>Your professional profile</h1>
-              <p>
-                Add accurate professional details so DocNet can review your
-                profile before it is shown to patients.
-              </p>
-            </div>
-            <span
-              className={`partner-status${profile?.reviewStatus === "approved" ? " active" : ""}`}
-            >
-              {reviewLabel(profile)}
-            </span>
-          </section>
-
-          {error && (
-            <p className="partner-form-message error" role="alert">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p className="partner-form-message success" role="status">
-              {notice}
-            </p>
-          )}
-
-          <div className="doctor-dashboard-grid">
-            <section className="doctor-profile-panel">
-              <div className="doctor-panel-heading">
-                <div>
-                  <h2>Profile details</h2>
-                  <p>Your public profile is reviewed before publication.</p>
-                </div>
-              </div>
-              <form className="partner-form" onSubmit={handleSubmit}>
-                <div className="doctor-profile-image-row">
-                  {imagePreviewUrl || imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      alt="Doctor profile preview"
-                      className="doctor-profile-image"
-                      src={imagePreviewUrl ?? imageUrl ?? ""}
-                    />
-                  ) : (
-                    <div className="doctor-profile-image doctor-profile-image-empty">
-                      Photo
-                    </div>
-                  )}
-                  <label>
-                    Profile photo
-                    <input
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={(event) =>
-                        handleImageChange(event.target.files?.[0])
+        <div className="partner-dashboard-content doctor-dashboard-shell">
+          <div className="partner-dashboard-layout">
+            <aside className="partner-dashboard-sidebar doctor-dashboard-sidebar">
+              <p className="partner-sidebar-label">DOCTOR WORKSPACE</p>
+              <nav aria-label="Doctor dashboard sections">
+                <Link
+                  aria-current={section === "overview" ? "page" : undefined}
+                  href="/doctor/dashboard"
+                >
+                  Overview
+                </Link>
+                <Link
+                  aria-current={section === "profile" ? "page" : undefined}
+                  href="/doctor/dashboard/profile"
+                >
+                  Professional profile
+                </Link>
+                <details
+                  className="dashboard-association-subnav"
+                  open={section === "centres"}
+                >
+                  <summary>Centre associations</summary>
+                  <div className="dashboard-association-subnav-links">
+                    <Link
+                      aria-current={
+                        section === "centres" && associationView === "active"
+                          ? "page"
+                          : undefined
                       }
-                      type="file"
-                    />
-                    <small>JPEG, PNG, or WebP. Maximum file size: 5 MB.</small>
-                  </label>
-                  {(imagePreviewUrl || imageUrl) && (
-                    <button
-                      className="partner-text-button danger"
-                      onClick={() => {
-                        setImageUrl(null);
-                        setImagePreviewUrl(null);
-                        setImageFile(null);
-                      }}
-                      type="button"
+                      href="/doctor/dashboard/centres"
                     >
-                      Remove photo
-                    </button>
-                  )}
-                </div>
-                <div className="doctor-form-grid">
-                  <label>
-                    Doctor name
-                    <input
-                      autoComplete="name"
-                      maxLength={160}
-                      minLength={2}
-                      onChange={(event) => setName(event.target.value)}
-                      required
-                      value={name}
-                    />
-                  </label>
-                  <label>
-                    Speciality
-                    <input
-                      maxLength={120}
-                      minLength={2}
-                      onChange={(event) => setSpecialty(event.target.value)}
-                      placeholder="e.g. Cardiology"
-                      required
-                      value={specialty}
-                    />
-                  </label>
-                  <label className="doctor-form-wide">
-                    Qualifications
-                    <input
-                      maxLength={240}
-                      onChange={(event) => setQualification(event.target.value)}
-                      placeholder="e.g. MBBS, MD"
-                      value={qualification}
-                    />
-                  </label>
-                  <label>
-                    Years of experience
-                    <input
-                      max={80}
-                      min={0}
-                      onChange={(event) =>
-                        setExperienceYears(event.target.value)
+                      My centres
+                    </Link>
+                    <Link
+                      aria-current={
+                        section === "centres" && associationView === "search"
+                          ? "page"
+                          : undefined
                       }
-                      type="number"
-                      value={experienceYears}
-                    />
-                  </label>
-                </div>
-                <div className="doctor-form-actions">
-                  <button
-                    className="button button-primary"
-                    disabled={busy}
-                    type="submit"
-                  >
-                    {busy
-                      ? "Saving profile…"
-                      : profile
-                        ? "Save and resubmit for review"
-                        : "Submit profile for review"}
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <aside className="doctor-profile-sidebar">
-              <section className="doctor-profile-panel">
-                <p className="section-kicker">REVIEW STATUS</p>
-                <h2>{reviewLabel(profile)}</h2>
-                <p>
-                  {profile?.reviewStatus === "approved"
-                    ? "Your profile has been approved. A participating diagnostic centre connection is needed before you can take part in DocNet centre-based appointments."
-                    : profile?.reviewStatus === "rejected"
-                      ? "Update your details and submit your profile again. It will remain unpublished until DocNet completes another review."
-                      : profile
-                        ? "Your profile is not public while DocNet reviews the information you submitted."
-                        : "Complete the required profile details and submit them to start the review process."}
-                </p>
-              </section>
-              <section className="doctor-profile-panel doctor-account-panel">
-                <p className="section-kicker">ACCOUNT</p>
-                <dl>
-                  <div>
-                    <dt>Email</dt>
-                    <dd>{account?.email}</dd>
+                      href="/doctor/dashboard/centres/search"
+                    >
+                      Search / send request
+                    </Link>
+                    <Link
+                      aria-current={
+                        section === "centres" &&
+                        associationView === "incoming"
+                          ? "page"
+                          : undefined
+                      }
+                      href="/doctor/dashboard/centres/incoming"
+                    >
+                      Incoming requests
+                    </Link>
+                    <Link
+                      aria-current={
+                        section === "centres" && associationView === "sent"
+                          ? "page"
+                          : undefined
+                      }
+                      href="/doctor/dashboard/centres/sent"
+                    >
+                      Sent requests
+                    </Link>
                   </div>
-                  <div>
-                    <dt>Centre connection</dt>
-                    <dd>Not connected</dd>
-                  </div>
-                </dl>
-              </section>
+                </details>
+              </nav>
             </aside>
+
+            <div className="partner-dashboard-main doctor-dashboard-main">
+              <section className="doctor-dashboard-heading">
+                <div>
+                  <p className="section-kicker">DOCTOR WORKSPACE</p>
+                  <h1>
+                    {section === "overview"
+                      ? "Doctor dashboard"
+                      : section === "profile"
+                        ? "Your professional profile"
+                        : "Diagnostic centre associations"}
+                  </h1>
+                  <p>
+                    {section === "overview"
+                      ? "A quick view of your profile status and diagnostic centre connections."
+                      : section === "profile"
+                        ? "Manage the professional details DocNet reviews before publication."
+                        : "Find participating centres, manage requests, and review proposed association terms."}
+                  </p>
+                </div>
+                <span
+                  className={`partner-status${profile?.reviewStatus === "approved" ? " active" : ""}`}
+                >
+                  {reviewLabel(profile)}
+                </span>
+              </section>
+
+              {error && (
+                <p className="partner-form-message error" role="alert">
+                  {error}
+                </p>
+              )}
+              {notice && (
+                <p className="partner-form-message success" role="status">
+                  {notice}
+                </p>
+              )}
+
+              {section === "overview" ? (
+                <div className="doctor-dashboard-overview">
+                  <div className="dashboard-summary-grid">
+                    <article className="dashboard-summary-card">
+                      <span>Professional profile</span>
+                      <strong className="dashboard-summary-status">
+                        {reviewLabel(profile)}
+                      </strong>
+                    </article>
+                    <article className="dashboard-summary-card">
+                      <span>Active centre associations</span>
+                      <strong>
+                        {canManageAssociations
+                          ? (activeCentreCount ?? "—")
+                          : "—"}
+                      </strong>
+                    </article>
+                    <article className="dashboard-summary-card">
+                      <span>Requests needing your review</span>
+                      <strong>
+                        {canManageAssociations
+                          ? (requestsNeedingReview ?? "—")
+                          : "—"}
+                      </strong>
+                    </article>
+                  </div>
+
+                  {currentAssociationSummary?.error && (
+                    <p className="partner-form-message error" role="alert">
+                      {currentAssociationSummary.error}
+                    </p>
+                  )}
+
+                  <section className="doctor-profile-panel doctor-dashboard-overview-panel">
+                    <p className="section-kicker">NEXT STEP</p>
+                    <h2>
+                      {canManageAssociations
+                        ? "Build your centre network"
+                        : profile
+                          ? "Complete your profile review"
+                          : "Set up your professional profile"}
+                    </h2>
+                    <p>
+                      {canManageAssociations
+                        ? "Connect with diagnostic centres to make your approved profile available to patients."
+                        : profile?.reviewStatus === "rejected"
+                          ? "Update the requested details and resubmit your profile for DocNet review."
+                          : profile
+                            ? "Your profile must be approved and published before you can manage centre associations."
+                            : "Add your professional details and submit them for DocNet review."}
+                    </p>
+                    <Link
+                      className="button button-small"
+                      href={
+                        canManageAssociations
+                          ? "/doctor/dashboard/centres/search"
+                          : "/doctor/dashboard/profile"
+                      }
+                    >
+                      {canManageAssociations
+                        ? "Find diagnostic centres"
+                        : "Manage professional profile"}
+                    </Link>
+                  </section>
+                </div>
+              ) : section === "profile" ? (
+                <div className="doctor-dashboard-grid">
+                  <section className="doctor-profile-panel">
+                    <div className="doctor-panel-heading">
+                      <div>
+                        <h2>Profile details</h2>
+                        <p>Your public profile is reviewed before publication.</p>
+                      </div>
+                    </div>
+                    <form className="partner-form" onSubmit={handleSubmit}>
+                      <div className="doctor-profile-image-row">
+                        {imagePreviewUrl || imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            alt="Doctor profile preview"
+                            className="doctor-profile-image"
+                            src={imagePreviewUrl ?? imageUrl ?? ""}
+                          />
+                        ) : (
+                          <div className="doctor-profile-image doctor-profile-image-empty">
+                            Photo
+                          </div>
+                        )}
+                        <label>
+                          Profile photo
+                          <input
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(event) =>
+                              handleImageChange(event.target.files?.[0])
+                            }
+                            type="file"
+                          />
+                          <small>
+                            JPEG, PNG, or WebP. Maximum file size: 5 MB.
+                          </small>
+                        </label>
+                        {(imagePreviewUrl || imageUrl) && (
+                          <button
+                            className="partner-text-button danger"
+                            onClick={() => {
+                              setImageUrl(null);
+                              setImagePreviewUrl(null);
+                              setImageFile(null);
+                            }}
+                            type="button"
+                          >
+                            Remove photo
+                          </button>
+                        )}
+                      </div>
+                      <div className="doctor-form-grid">
+                        <label>
+                          Doctor name
+                          <input
+                            autoComplete="name"
+                            maxLength={160}
+                            minLength={2}
+                            onChange={(event) => setName(event.target.value)}
+                            required
+                            value={name}
+                          />
+                        </label>
+                        <label>
+                          Speciality
+                          <input
+                            maxLength={120}
+                            minLength={2}
+                            onChange={(event) =>
+                              setSpecialty(event.target.value)
+                            }
+                            placeholder="e.g. Cardiology"
+                            required
+                            value={specialty}
+                          />
+                        </label>
+                        <label className="doctor-form-wide">
+                          Qualifications
+                          <input
+                            maxLength={240}
+                            onChange={(event) =>
+                              setQualification(event.target.value)
+                            }
+                            placeholder="e.g. MBBS, MD"
+                            value={qualification}
+                          />
+                        </label>
+                        <label>
+                          Years of experience
+                          <input
+                            max={80}
+                            min={0}
+                            onChange={(event) =>
+                              setExperienceYears(event.target.value)
+                            }
+                            type="number"
+                            value={experienceYears}
+                          />
+                        </label>
+                      </div>
+                      <div className="doctor-form-actions">
+                        <button
+                          className="button button-primary"
+                          disabled={busy}
+                          type="submit"
+                        >
+                          {busy
+                            ? "Saving profile…"
+                            : profile
+                              ? "Save and resubmit for review"
+                              : "Submit profile for review"}
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  <aside className="doctor-profile-sidebar">
+                    <section className="doctor-profile-panel">
+                      <p className="section-kicker">REVIEW STATUS</p>
+                      <h2>{reviewLabel(profile)}</h2>
+                      <p>
+                        {profile?.reviewStatus === "approved"
+                          ? "Your profile has been approved. A participating diagnostic centre connection is needed before you can take part in DocNet centre-based appointments."
+                          : profile?.reviewStatus === "rejected"
+                            ? "Update your details and submit your profile again. It will remain unpublished until DocNet completes another review."
+                            : profile
+                              ? "Your profile is not public while DocNet reviews the information you submitted."
+                              : "Complete the required profile details and submit them to start the review process."}
+                      </p>
+                    </section>
+                    <section className="doctor-profile-panel doctor-account-panel">
+                      <p className="section-kicker">ACCOUNT</p>
+                      <dl>
+                        <div>
+                          <dt>Email</dt>
+                          <dd>{account?.email}</dd>
+                        </div>
+                        <div>
+                          <dt>Centre associations</dt>
+                          <dd>Manage in Centre associations</dd>
+                        </div>
+                      </dl>
+                    </section>
+                  </aside>
+                </div>
+              ) : profile?.reviewStatus === "approved" &&
+                account?.status === "approved" ? (
+                <DoctorCentreAssociations view={associationView} />
+              ) : (
+                <section className="doctor-profile-panel doctor-associations-locked">
+                  <p className="section-kicker">CENTRE CONNECTIONS</p>
+                  <h2>Connect with diagnostic centres</h2>
+                  <p>
+                    Centre association requests are available after DocNet
+                    approves your doctor profile.
+                  </p>
+                </section>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -11,7 +11,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import type { createDatabase } from "../db/client.js";
+import type { createDatabase } from "../../db/client.js";
 import {
   diagnosticCentres,
   diagnosticCentreServices,
@@ -20,7 +20,8 @@ import {
   doctorSpecialties,
   locations,
   specialties,
-} from "../db/schema.js";
+  type CentreOpeningHours,
+} from "../../db/schema.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -61,12 +62,18 @@ export type PublicDoctorCentre = {
   };
   consultationFeePaise: number | null;
   timings: string | null;
+  availableDays: string[];
+  startTime: string | null;
+  endTime: string | null;
+  slotDurationMinutes: number | null;
+  consultationMode: string | null;
 };
 
 export type PublicDiagnosticCentre = {
   id: string;
   name: string;
   address: string;
+  openingHours: CentreOpeningHours;
   phoneNumbers: string[];
   sourceNote: string | null;
   isDemo: boolean;
@@ -89,6 +96,20 @@ function visibleProviderFilter(): SQL {
   return sql`(${doctors.isDemo} = true or ${doctors.isVerified} = true)`;
 }
 
+function bookableAssociationFilter(): SQL {
+  return sql`
+    ${doctorCentres.associationStatus} = 'active'
+    and ${doctorCentres.isActive} = true
+    and ${doctorCentres.consultationFeePaise} is not null
+    and cardinality(${doctorCentres.availableDays}) > 0
+    and ${doctorCentres.startTime} is not null
+    and ${doctorCentres.endTime} is not null
+    and ${doctorCentres.slotDurationMinutes} is not null
+    and ${doctorCentres.consultationMode} is not null
+    and ${doctorCentres.doctorApprovedAt} is not null
+  `;
+}
+
 function participationExists(db: Database) {
   return exists(
     db
@@ -101,7 +122,7 @@ function participationExists(db: Database) {
       .where(
         and(
           eq(doctorCentres.doctorId, doctors.id),
-          eq(doctorCentres.isActive, true),
+          bookableAssociationFilter(),
           eq(diagnosticCentres.isActive, true),
         ),
       ),
@@ -126,7 +147,7 @@ function buildDoctorFilters(
         .where(
           and(
             eq(doctorCentres.doctorId, doctors.id),
-            eq(doctorCentres.isActive, true),
+            bookableAssociationFilter(),
             eq(diagnosticCentres.isActive, true),
           ),
         ),
@@ -151,7 +172,7 @@ function buildDoctorFilters(
             and(
               eq(doctorCentres.doctorId, doctors.id),
               eq(doctorCentres.centreId, search.centreId),
-              eq(doctorCentres.isActive, true),
+              bookableAssociationFilter(),
               eq(diagnosticCentres.isActive, true),
             ),
           ),
@@ -196,7 +217,7 @@ function buildDoctorFilters(
           .where(
             and(
               eq(doctorCentres.doctorId, doctors.id),
-              eq(doctorCentres.isActive, true),
+              bookableAssociationFilter(),
               eq(diagnosticCentres.isActive, true),
               eq(locations.slug, search.location),
             ),
@@ -241,7 +262,7 @@ function buildDoctorFilters(
             .where(
               and(
                 eq(doctorCentres.doctorId, doctors.id),
-                eq(doctorCentres.isActive, true),
+                bookableAssociationFilter(),
                 eq(diagnosticCentres.isActive, true),
                 or(
                   ilike(diagnosticCentres.name, pattern),
@@ -306,6 +327,11 @@ export async function searchDoctors(db: Database, search: DoctorSearch) {
       centreName: diagnosticCentres.name,
       centreAddress: diagnosticCentres.address,
       centreTimings: doctorCentres.timings,
+      availableDays: doctorCentres.availableDays,
+      startTime: doctorCentres.startTime,
+      endTime: doctorCentres.endTime,
+      slotDurationMinutes: doctorCentres.slotDurationMinutes,
+      consultationMode: doctorCentres.consultationMode,
       locationId: locations.id,
       locationName: locations.name,
       locationSlug: locations.slug,
@@ -324,7 +350,7 @@ export async function searchDoctors(db: Database, search: DoctorSearch) {
       doctorCentres,
       and(
         eq(doctorCentres.doctorId, doctorSpecialties.doctorId),
-        eq(doctorCentres.isActive, true),
+        bookableAssociationFilter(),
       ),
     )
     .leftJoin(
@@ -381,6 +407,7 @@ export async function searchDoctors(db: Database, search: DoctorSearch) {
       row.city &&
       row.district &&
       row.state &&
+      row.availableDays &&
       !doctor.centres.some((centre) => centre.id === row.centreId)
     ) {
       doctor.centres.push({
@@ -397,6 +424,11 @@ export async function searchDoctors(db: Database, search: DoctorSearch) {
         },
         consultationFeePaise: row.consultationFeePaise,
         timings: row.centreTimings,
+        availableDays: row.availableDays,
+        startTime: row.startTime,
+        endTime: row.endTime,
+        slotDurationMinutes: row.slotDurationMinutes,
+        consultationMode: row.consultationMode,
       });
     }
   }
@@ -422,6 +454,7 @@ export async function getDiagnosticCentre(db: Database, centreId: string) {
       id: diagnosticCentres.id,
       name: diagnosticCentres.name,
       address: diagnosticCentres.address,
+      openingHours: diagnosticCentres.openingHours,
       phoneNumbers: diagnosticCentres.phoneNumbers,
       imageUrl: diagnosticCentres.imageUrl,
       sourceNote: diagnosticCentres.sourceNote,
@@ -514,7 +547,7 @@ export async function listLocations(db: Database) {
       doctorCentres,
       and(
         eq(diagnosticCentres.id, doctorCentres.centreId),
-        eq(doctorCentres.isActive, true),
+        bookableAssociationFilter(),
       ),
     )
     .innerJoin(doctors, eq(doctorCentres.doctorId, doctors.id))
@@ -539,6 +572,7 @@ export async function listDiagnosticCentres(
         id: diagnosticCentres.id,
         name: diagnosticCentres.name,
         address: diagnosticCentres.address,
+        openingHours: diagnosticCentres.openingHours,
         phoneNumbers: diagnosticCentres.phoneNumbers,
         imageUrl: diagnosticCentres.imageUrl,
         sourceNote: diagnosticCentres.sourceNote,
@@ -559,7 +593,7 @@ export async function listDiagnosticCentres(
         doctorCentres,
         and(
           eq(diagnosticCentres.id, doctorCentres.centreId),
-          eq(doctorCentres.isActive, true),
+          bookableAssociationFilter(),
         ),
       )
       .leftJoin(

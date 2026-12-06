@@ -8,7 +8,8 @@ import {
   DirectoryRequestError,
   fetchDoctor,
   type DirectoryDoctor,
-} from "@/lib/directory";
+} from "@/services/directory";
+import { DoctorBooking } from "@/features/patients/doctor-booking";
 
 type DoctorPageProps = {
   params: Promise<{ doctorId: string }>;
@@ -96,9 +97,6 @@ export default function DoctorProfile({ params }: DoctorPageProps) {
             <Link href="/centres">Diagnostic centres            </Link>
             <Link href="/#how-it-works">How it works</Link>
           </PatientNavigation>
-          <Link className="button header-button" href="/doctors">
-            Browse doctors
-          </Link>
         </div>
       </header>
 
@@ -249,9 +247,27 @@ export default function DoctorProfile({ params }: DoctorPageProps) {
                       </div>
                       {centre.timings && (
                         <p className="profile-centre-timings">
-                          <strong>Listed timing:</strong> {centre.timings}
+                          <strong>Doctor-approved schedule:</strong>{" "}
+                          {centre.timings}
                         </p>
                       )}
+                      {(centre.consultationMode || centre.slotDurationMinutes) && (
+                        <p className="profile-centre-timings">
+                          {centre.consultationMode
+                            ? centre.consultationMode === "in_clinic"
+                              ? "In-clinic consultation"
+                              : "Online consultation"
+                            : ""}
+                          {centre.consultationMode &&
+                          centre.slotDurationMinutes
+                            ? " · "
+                            : ""}
+                          {centre.slotDurationMinutes
+                            ? `${centre.slotDurationMinutes}-minute slots`
+                            : ""}
+                        </p>
+                      )}
+                      <DoctorBooking centre={centre} doctor={doctor} />
                     </article>
                   ))}
                 </div>
@@ -261,8 +277,8 @@ export default function DoctorProfile({ params }: DoctorPageProps) {
                 </p>
               )}
               <p className="profile-booking-note">
-                Online appointment booking is not available yet. Please confirm
-                availability and fees with the centre before visiting.
+                Appointment requests are sent to the selected centre. Your time
+                is confirmed only after the centre accepts the request.
               </p>
             </section>
           </>

@@ -3,6 +3,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -12,6 +13,23 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+
+export const centreOpeningDays = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+export type CentreOpeningHours = Record<
+  (typeof centreOpeningDays)[number],
+  | { status: "unknown" }
+  | { status: "closed" }
+  | { status: "open"; opensAt: string; closesAt: string }
+>;
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true })
@@ -58,6 +76,12 @@ export const diagnosticCentres = pgTable(
     name: varchar("name", { length: 180 }).notNull(),
     slug: varchar("slug", { length: 200 }).notNull(),
     address: varchar("address", { length: 300 }).notNull(),
+    openingHours: jsonb("opening_hours")
+      .$type<CentreOpeningHours>()
+      .notNull()
+      .default(
+        sql`'{"monday":{"status":"unknown"},"tuesday":{"status":"unknown"},"wednesday":{"status":"unknown"},"thursday":{"status":"unknown"},"friday":{"status":"unknown"},"saturday":{"status":"unknown"},"sunday":{"status":"unknown"}}'::jsonb`,
+      ),
     phoneNumbers: text("phone_numbers")
       .array()
       .notNull()
@@ -296,6 +320,42 @@ export const doctorCentres = pgTable(
       .references(() => diagnosticCentres.id, { onDelete: "restrict" }),
     consultationFeePaise: integer("consultation_fee_paise"),
     timings: varchar("timings", { length: 180 }),
+    associationStatus: varchar("association_status", { length: 32 })
+      .notNull()
+      .default("pending_partner_review"),
+    initiatedBy: varchar("initiated_by", { length: 10 })
+      .notNull()
+      .default("partner"),
+    availableDays: text("available_days")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    startTime: varchar("start_time", { length: 5 }),
+    endTime: varchar("end_time", { length: 5 }),
+    slotDurationMinutes: integer("slot_duration_minutes"),
+    consultationMode: varchar("consultation_mode", { length: 20 }),
+    message: varchar("message", { length: 500 }),
+    proposalStatus: varchar("proposal_status", { length: 32 }),
+    proposedFeePaise: integer("proposed_fee_paise"),
+    proposedAvailableDays: text("proposed_available_days")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    proposedStartTime: varchar("proposed_start_time", { length: 5 }),
+    proposedEndTime: varchar("proposed_end_time", { length: 5 }),
+    proposedSlotDurationMinutes: integer("proposed_slot_duration_minutes"),
+    proposedConsultationMode: varchar("proposed_consultation_mode", {
+      length: 20,
+    }),
+    proposedMessage: varchar("proposed_message", { length: 500 }),
+    partnerReviewedAt: timestamp("partner_reviewed_at", {
+      withTimezone: true,
+    }),
+    doctorApprovedAt: timestamp("doctor_approved_at", {
+      withTimezone: true,
+    }),
+    rejectedAt: timestamp("rejected_at", { withTimezone: true }),
+    rejectionReason: varchar("rejection_reason", { length: 500 }),
     isActive: boolean("is_active").notNull().default(false),
     ...timestamps,
   },
@@ -309,6 +369,50 @@ export const doctorCentres = pgTable(
       "doctor_centres_fee_nonnegative",
       sql`${table.consultationFeePaise} >= 0`,
     ),
+    check(
+      "doctor_centres_association_status_valid",
+      sql`${table.associationStatus} in ('pending_partner_review', 'pending_doctor_approval', 'active', 'rejected', 'cancelled')`,
+    ),
+    check(
+      "doctor_centres_initiated_by_valid",
+      sql`${table.initiatedBy} in ('doctor', 'partner')`,
+    ),
+    check(
+      "doctor_centres_slot_duration_valid",
+      sql`${table.slotDurationMinutes} is null or ${table.slotDurationMinutes} between 5 and 240`,
+    ),
+    check(
+      "doctor_centres_consultation_mode_valid",
+      sql`${table.consultationMode} is null or ${table.consultationMode} in ('in_clinic', 'online')`,
+    ),
+    check(
+      "doctor_centres_proposal_status_valid",
+      sql`${table.proposalStatus} is null or ${table.proposalStatus} = 'pending_doctor_approval'`,
+    ),
+    check(
+      "doctor_centres_proposed_fee_nonnegative",
+      sql`${table.proposedFeePaise} is null or ${table.proposedFeePaise} >= 0`,
+    ),
+    check(
+      "doctor_centres_proposed_slot_duration_valid",
+      sql`${table.proposedSlotDurationMinutes} is null or ${table.proposedSlotDurationMinutes} between 5 and 240`,
+    ),
+    check(
+      "doctor_centres_proposed_consultation_mode_valid",
+      sql`${table.proposedConsultationMode} is null or ${table.proposedConsultationMode} in ('in_clinic', 'online')`,
+    ),
+    check(
+      "doctor_centres_active_terms_valid",
+      sql`${table.associationStatus} <> 'active' or (
+        ${table.consultationFeePaise} is not null
+        and cardinality(${table.availableDays}) > 0
+        and ${table.startTime} is not null
+        and ${table.endTime} is not null
+        and ${table.slotDurationMinutes} is not null
+        and ${table.consultationMode} is not null
+        and ${table.doctorApprovedAt} is not null
+      )`,
+    ),
   ],
 );
 
@@ -317,6 +421,7 @@ export const patients = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     fullName: varchar("full_name", { length: 120 }).notNull(),
+    imageUrl: text("image_url"),
     email: varchar("email", { length: 254 }),
     phoneE164: varchar("phone_e164", { length: 16 }),
     passwordHash: text("password_hash"),
@@ -353,6 +458,68 @@ export const patientSessions = pgTable(
     uniqueIndex("patient_sessions_token_hash_unique").on(table.tokenHash),
     index("patient_sessions_patient_id_idx").on(table.patientId),
     index("patient_sessions_expires_at_idx").on(table.expiresAt),
+  ],
+);
+
+export const appointments = pgTable(
+  "appointments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "restrict" }),
+    doctorId: uuid("doctor_id")
+      .notNull()
+      .references(() => doctors.id, { onDelete: "restrict" }),
+    centreId: uuid("centre_id")
+      .notNull()
+      .references(() => diagnosticCentres.id, { onDelete: "restrict" }),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    consultationFeePaise: integer("consultation_fee_paise").notNull(),
+    slotDurationMinutes: integer("slot_duration_minutes").notNull(),
+    consultationMode: varchar("consultation_mode", { length: 20 }).notNull(),
+    status: varchar("status", { length: 20 }).notNull().default("pending"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => [
+    index("appointments_patient_created_idx").on(
+      table.patientId,
+      table.createdAt,
+    ),
+    index("appointments_centre_schedule_idx").on(
+      table.centreId,
+      table.startsAt,
+    ),
+    index("appointments_doctor_schedule_idx").on(
+      table.doctorId,
+      table.startsAt,
+    ),
+    uniqueIndex("appointments_doctor_start_active_unique")
+      .on(table.doctorId, table.startsAt)
+      .where(sql`${table.status} in ('pending', 'confirmed')`),
+    check(
+      "appointments_status_valid",
+      sql`${table.status} in ('pending', 'confirmed', 'rejected', 'cancelled')`,
+    ),
+    check(
+      "appointments_time_order_valid",
+      sql`${table.startsAt} < ${table.endsAt}`,
+    ),
+    check(
+      "appointments_fee_nonnegative",
+      sql`${table.consultationFeePaise} >= 0`,
+    ),
+    check(
+      "appointments_slot_duration_valid",
+      sql`${table.slotDurationMinutes} between 5 and 240`,
+    ),
+    check(
+      "appointments_consultation_mode_valid",
+      sql`${table.consultationMode} in ('in_clinic', 'online')`,
+    ),
   ],
 );
 

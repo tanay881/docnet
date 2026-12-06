@@ -6,10 +6,11 @@ import { use, useEffect, useMemo, useState } from "react";
 import { LocationIndicator } from "@/components/location-indicator";
 import { PatientNavigation } from "@/components/patient-navigation";
 import {
+  centreOpeningDays,
   DirectoryRequestError,
   fetchDiagnosticCentre,
   type DirectoryCentreDetail,
-} from "@/lib/directory";
+} from "@/services/directory";
 
 type CentrePageProps = {
   params: Promise<{ centreId: string }>;
@@ -31,6 +32,22 @@ function CentreBrand() {
       </span>
     </Link>
   );
+}
+
+function getMapEmbedUrl(centre: DirectoryCentreDetail): string | null {
+  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY;
+  if (!apiKey) return null;
+
+  const search = [
+    centre.name,
+    centre.address,
+    centre.location.city,
+    centre.location.state,
+  ].join(", ");
+  const url = new URL("https://www.google.com/maps/embed/v1/place");
+  url.searchParams.set("key", apiKey);
+  url.searchParams.set("q", search);
+  return url.toString();
 }
 
 export default function CentreProfile({ params }: CentrePageProps) {
@@ -66,6 +83,7 @@ export default function CentreProfile({ params }: CentrePageProps) {
     currentProfile && "error" in currentProfile
       ? currentProfile.error
       : null;
+  const mapEmbedUrl = centre ? getMapEmbedUrl(centre) : null;
   const doctors = useMemo(() => {
     const query = doctorFilter.trim().toLocaleLowerCase();
     if (!centre || !query) return centre?.doctors ?? [];
@@ -179,6 +197,101 @@ export default function CentreProfile({ params }: CentrePageProps) {
               </aside>
             )}
 
+            <section className="profile-section centre-details-section">
+              <div className="profile-section-heading">
+                <p className="section-kicker">VISIT INFORMATION</p>
+                <h2>More about this centre</h2>
+                <p>Check the location, weekly opening hours, and services.</p>
+              </div>
+              <div className="centre-details-grid">
+                <article className="centre-detail-card">
+                  <p className="section-kicker">LOCATION</p>
+                  <h3>Find this centre</h3>
+                  <address>{centre.address}</address>
+                  {mapEmbedUrl ? (
+                    <iframe
+                      className="centre-location-map"
+                      loading="lazy"
+                      referrerPolicy="no-referrer-when-downgrade"
+                      src={mapEmbedUrl}
+                      title={`Map showing ${centre.name}`}
+                    />
+                  ) : (
+                    <div
+                      className="centre-location-map centre-location-map-placeholder"
+                      role="status"
+                    >
+                      Google Maps is not configured for this website.
+                    </div>
+                  )}
+                </article>
+                <article className="centre-detail-card">
+                  <p className="section-kicker">WEEKLY SCHEDULE</p>
+                  <h3>Opening hours</h3>
+                  <ul className="centre-opening-hours-list">
+                    {centreOpeningDays.map((day) => {
+                      const schedule = centre.openingHours[day];
+                      const dayLabel = `${day[0]?.toUpperCase() ?? ""}${day.slice(1)}`;
+                      return (
+                        <li key={day}>
+                          <span>{dayLabel}</span>
+                          <strong>
+                            {schedule.status === "open"
+                              ? `${schedule.opensAt}–${schedule.closesAt}`
+                              : schedule.status === "closed"
+                                ? "Closed"
+                                : "Not provided"}
+                          </strong>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </article>
+              </div>
+              <div className="centre-services-detail">
+                <div className="profile-section-heading">
+                  <p className="section-kicker">TESTS AND TREATMENTS</p>
+                  <h3>Services available</h3>
+                  <p>
+                    Contact the centre to confirm availability and pricing.
+                  </p>
+                </div>
+                {centre.services.length > 0 ? (
+                  <div className="centre-service-grid">
+                    {centre.services.map((service) => (
+                      <article className="centre-service-card" key={service.id}>
+                        {service.imageUrl && (
+                          <div
+                            className="centre-service-image"
+                            role="img"
+                            aria-label={service.name}
+                            style={{
+                              backgroundImage: `url("${service.imageUrl}")`,
+                            }}
+                          />
+                        )}
+                        <h3>{service.name}</h3>
+                        <p>
+                          {service.description ?? "Description not provided"}
+                        </p>
+                        <strong>
+                          {service.pricePaise === null
+                            ? "Price not provided"
+                            : `₹${new Intl.NumberFormat("en-IN").format(
+                                service.pricePaise / 100,
+                              )}`}
+                        </strong>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="profile-empty-centres">
+                    No diagnostic services are listed for this centre yet.
+                  </p>
+                )}
+              </div>
+            </section>
+
             <section className="profile-section centre-doctors-section">
               <div className="profile-section-heading">
                 <p className="section-kicker">DOCTORS AT THIS CENTRE</p>
@@ -230,12 +343,29 @@ export default function CentreProfile({ params }: CentrePageProps) {
                         {doctor.qualification ?? "Qualifications not provided"}
                       </p>
                       <div className="centre-doctor-timing">
-                        <span>Listed timing</span>
+                        <span>Doctor-approved schedule</span>
                         <strong>
                           {doctor.centres[0]?.timings ??
                             "Not provided — please call to confirm"}
                         </strong>
                       </div>
+                      {(doctor.centres[0]?.consultationMode ||
+                        doctor.centres[0]?.slotDurationMinutes) && (
+                        <p className="centre-doctor-fee">
+                          {doctor.centres[0]?.consultationMode === "in_clinic"
+                            ? "In-clinic consultation"
+                            : doctor.centres[0]?.consultationMode === "online"
+                              ? "Online consultation"
+                              : ""}
+                          {doctor.centres[0]?.consultationMode &&
+                          doctor.centres[0]?.slotDurationMinutes
+                            ? " · "
+                            : ""}
+                          {doctor.centres[0]?.slotDurationMinutes
+                            ? `${doctor.centres[0].slotDurationMinutes}-minute slots`
+                            : ""}
+                        </p>
+                      )}
                       <p className="centre-doctor-fee">
                         Consultation fee:{" "}
                         {doctor.centres[0]?.consultationFeePaise === null ||
@@ -260,50 +390,10 @@ export default function CentreProfile({ params }: CentrePageProps) {
               )}
             </section>
 
-            {centre.services.length > 0 && (
-              <section className="profile-section centre-services-section">
-                <div className="profile-section-heading">
-                  <p className="section-kicker">TESTS AND TREATMENTS</p>
-                  <h2>Diagnostic services</h2>
-                  <p>
-                    Services listed by this centre. Contact the centre to
-                    confirm availability and pricing.
-                  </p>
-                </div>
-                <div className="centre-service-grid">
-                  {centre.services.map((service) => (
-                    <article className="centre-service-card" key={service.id}>
-                      {service.imageUrl && (
-                        <div
-                          className="centre-service-image"
-                          role="img"
-                          aria-label={service.name}
-                          style={{
-                            backgroundImage: `url("${service.imageUrl}")`,
-                          }}
-                        />
-                      )}
-                      <h3>{service.name}</h3>
-                      <p>
-                        {service.description ?? "Description not provided"}
-                      </p>
-                      <strong>
-                        {service.pricePaise === null
-                          ? "Price not provided"
-                          : `₹${new Intl.NumberFormat("en-IN").format(
-                              service.pricePaise / 100,
-                            )}`}
-                      </strong>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
-
             <p className="profile-booking-note">
-              DocNet has not confirmed the doctors, listed qualifications,
-              timings, or consultation fees with this clinic. Call the centre
-              before visiting. Online booking is not available yet.
+              Choose a doctor above to request an appointment through this
+              centre. The centre must confirm your request before it is booked;
+              DocNet does not collect payment.
             </p>
           </>
         )}

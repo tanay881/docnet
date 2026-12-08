@@ -13,7 +13,8 @@ apps/
       app.ts, server.ts
       config/       Runtime API configuration
       db/           PostgreSQL schema, client, and demo seed
-      modules/      Auth, appointments, admin, doctors, partners, and directory
+      modules/      Auth, appointments, chat, admin, doctors, partners,
+                    and directory
     drizzle/        Database migrations and snapshots
   web/
     public/         Static assets
@@ -34,8 +35,14 @@ The provider directory and appointment requests are backed by PostgreSQL.
 Patients choose a listed doctor, centre, date, and available time, then submit a
 request that the centre partner must confirm or reject. Pending and confirmed
 appointments block overlapping times; patients can review status and cancel
-upcoming appointments from `/profile`. DocNet does not collect payment or send
-booking notifications yet. Patient accounts support email/password and phone
+upcoming appointments from `/profile`. Linked patients, doctors, and centre
+partners can exchange text messages in their dashboards: patient chats require
+an appointment, doctor-centre chats require an active association, and
+centre-patient chats require an appointment at that centre. Chat messages are
+stored in PostgreSQL and delivered to connected clients through PostgreSQL
+notifications. Dashboard chat badges show unread messages and update as a
+conversation is opened and read. DocNet does not collect payment or send booking
+notifications yet. Patient accounts support email/password and phone
 verification in the local development environment. The phone-code simulator is
 disabled in production and does not send SMS. Demo directory records are
 illustrative and must not be presented as real or verified providers.

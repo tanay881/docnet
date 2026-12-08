@@ -523,6 +523,115 @@ export const appointments = pgTable(
   ],
 );
 
+export const chatConversations = pgTable(
+  "chat_conversations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    type: varchar("type", { length: 24 }).notNull(),
+    doctorId: uuid("doctor_id").references(() => doctors.id, {
+      onDelete: "cascade",
+    }),
+    patientId: uuid("patient_id").references(() => patients.id, {
+      onDelete: "cascade",
+    }),
+    centreId: uuid("centre_id").references(() => diagnosticCentres.id, {
+      onDelete: "cascade",
+    }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("chat_conversations_doctor_patient_unique")
+      .on(table.doctorId, table.patientId)
+      .where(sql`${table.type} = 'doctor_patient'`),
+    uniqueIndex("chat_conversations_doctor_centre_unique")
+      .on(table.doctorId, table.centreId)
+      .where(sql`${table.type} = 'doctor_centre'`),
+    uniqueIndex("chat_conversations_centre_patient_unique")
+      .on(table.centreId, table.patientId)
+      .where(sql`${table.type} = 'centre_patient'`),
+    check(
+      "chat_conversations_participants_valid",
+      sql`(${table.type} = 'doctor_patient' and ${table.doctorId} is not null and ${table.patientId} is not null and ${table.centreId} is null)
+        or (${table.type} = 'doctor_centre' and ${table.doctorId} is not null and ${table.centreId} is not null and ${table.patientId} is null)
+        or (${table.type} = 'centre_patient' and ${table.centreId} is not null and ${table.patientId} is not null and ${table.doctorId} is null)`,
+    ),
+  ],
+);
+
+export const chatMessages = pgTable(
+  "chat_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    senderRole: varchar("sender_role", { length: 12 }).notNull(),
+    senderPatientId: uuid("sender_patient_id").references(() => patients.id, {
+      onDelete: "cascade",
+    }),
+    senderDoctorAccountId: uuid("sender_doctor_account_id").references(
+      () => doctorAccounts.id,
+      { onDelete: "cascade" },
+    ),
+    senderPartnerAccountId: uuid("sender_partner_account_id").references(
+      () => partnerAccounts.id,
+      { onDelete: "cascade" },
+    ),
+    message: varchar("message", { length: 4000 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("chat_messages_conversation_created_idx").on(
+      table.conversationId,
+      table.createdAt,
+    ),
+    check(
+      "chat_messages_sender_valid",
+      sql`(${table.senderRole} = 'patient' and ${table.senderPatientId} is not null and ${table.senderDoctorAccountId} is null and ${table.senderPartnerAccountId} is null)
+        or (${table.senderRole} = 'doctor' and ${table.senderDoctorAccountId} is not null and ${table.senderPatientId} is null and ${table.senderPartnerAccountId} is null)
+        or (${table.senderRole} = 'partner' and ${table.senderPartnerAccountId} is not null and ${table.senderPatientId} is null and ${table.senderDoctorAccountId} is null)`,
+    ),
+    check("chat_messages_text_not_empty", sql`length(trim(${table.message})) > 0`),
+  ],
+);
+
+export const chatReadStates = pgTable(
+  "chat_read_states",
+  {
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => chatConversations.id, { onDelete: "cascade" }),
+    participantRole: varchar("participant_role", { length: 12 }).notNull(),
+    patientId: uuid("patient_id").references(() => patients.id, {
+      onDelete: "cascade",
+    }),
+    doctorAccountId: uuid("doctor_account_id").references(
+      () => doctorAccounts.id,
+      { onDelete: "cascade" },
+    ),
+    partnerAccountId: uuid("partner_account_id").references(
+      () => partnerAccounts.id,
+      { onDelete: "cascade" },
+    ),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.conversationId, table.participantRole],
+    }),
+    check(
+      "chat_read_states_participant_valid",
+      sql`(${table.participantRole} = 'patient' and ${table.patientId} is not null and ${table.doctorAccountId} is null and ${table.partnerAccountId} is null)
+        or (${table.participantRole} = 'doctor' and ${table.doctorAccountId} is not null and ${table.patientId} is null and ${table.partnerAccountId} is null)
+        or (${table.participantRole} = 'partner' and ${table.partnerAccountId} is not null and ${table.patientId} is null and ${table.doctorAccountId} is null)`,
+    ),
+  ],
+);
+
 export const phoneOtpChallenges = pgTable(
   "phone_otp_challenges",
   {

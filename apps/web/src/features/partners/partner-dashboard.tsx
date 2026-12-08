@@ -33,6 +33,8 @@ import {
 } from "@/services/directory";
 import PartnerBookings from "@/features/partners/partner-bookings";
 import PartnerDoctorAssociations from "@/features/partners/doctor-associations";
+import ChatWorkspace from "@/features/chat/chat-workspace";
+import { loadChatCount } from "@/services/chat";
 
 const defaultCentreOpeningHours: CentreOpeningHours = {
   monday: { status: "unknown" },
@@ -110,6 +112,8 @@ type DashboardSection =
   | "incoming-requests"
   | "sent-requests"
   | "bookings"
+  | "chat-doctors"
+  | "chat-patients"
   | "services";
 
 export default function PartnerDashboard({
@@ -126,6 +130,7 @@ export default function PartnerDashboard({
     PartnerDoctorAssociation[] | null
   >(null);
   const [incomingRequestsError, setIncomingRequestsError] = useState("");
+  const [chatCount, setChatCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -192,6 +197,36 @@ export default function PartnerDashboard({
       active = false;
     };
   }, [router]);
+
+  useEffect(() => {
+    if (partner?.status !== "approved") return;
+    let active = true;
+    const refresh = () => {
+      void loadChatCount("partner")
+        .then((count) => {
+          if (active) setChatCount(count);
+        })
+        .catch((cause: unknown) => {
+          if (active) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not load your unread message count.",
+            );
+          }
+        });
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 15_000);
+    window.addEventListener("docnet:chat-count-changed", refresh);
+    refresh();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("docnet:chat-count-changed", refresh);
+    };
+  }, [partner?.status]);
 
   useEffect(() => {
     if (section !== "overview" || partner?.status !== "approved") return;
@@ -548,6 +583,31 @@ export default function PartnerDashboard({
               >
                 Appointments
               </Link>
+              <details
+                className="dashboard-association-subnav"
+                open={section === "chat-doctors" || section === "chat-patients"}
+              >
+                <summary>
+                  Chats
+                  <span className="chat-navigation-count">
+                    {chatCount ?? "—"}
+                  </span>
+                </summary>
+                <div className="dashboard-association-subnav-links">
+                  <Link
+                    aria-current={section === "chat-doctors" ? "page" : undefined}
+                    href="/partner/dashboard/chats/doctors"
+                  >
+                    Doctors
+                  </Link>
+                  <Link
+                    aria-current={section === "chat-patients" ? "page" : undefined}
+                    href="/partner/dashboard/chats/patients"
+                  >
+                    Patients
+                  </Link>
+                </div>
+              </details>
               <Link
                 aria-current={section === "services" ? "page" : undefined}
                 href="/partner/dashboard/services"
@@ -903,6 +963,13 @@ export default function PartnerDashboard({
         )}
 
         {section === "bookings" && <PartnerBookings />}
+
+        {section === "chat-doctors" && (
+          <ChatWorkspace contactType="doctors" key="doctors" role="partner" />
+        )}
+        {section === "chat-patients" && (
+          <ChatWorkspace contactType="patients" key="patients" role="partner" />
+        )}
 
         {section === "services" && (
         <section className="partner-panel" id="partner-services">

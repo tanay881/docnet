@@ -433,6 +433,17 @@ test("doctor portal profiles require approval and can be reviewed without a cent
         : registrationCookieHeader
     )?.split(";")[0];
     assert.ok(doctorCookie?.startsWith("docnet_doctor_session="));
+    const cookieAttributes = Array.isArray(registrationCookieHeader)
+      ? registrationCookieHeader
+      : [registrationCookieHeader];
+    assert.ok(
+      cookieAttributes.some(
+        (value) =>
+          value?.startsWith("docnet_doctor_session=") &&
+          value.includes("Path=/;"),
+      ),
+      "Doctor session cookie must be available to chat routes.",
+    );
 
     const emptyProfile = await app.inject({
       method: "GET",
@@ -441,6 +452,34 @@ test("doctor portal profiles require approval and can be reviewed without a cent
     });
     assert.equal(emptyProfile.statusCode, 200);
     assert.equal(emptyProfile.json().profile, null);
+
+    const refreshedSession = await app.inject({
+      method: "GET",
+      url: "/api/doctor/auth/me",
+      headers: { cookie: doctorCookie },
+    });
+    assert.equal(refreshedSession.statusCode, 200);
+    const refreshedCookieHeaders = refreshedSession.headers["set-cookie"];
+    const refreshedCookies = Array.isArray(refreshedCookieHeaders)
+      ? refreshedCookieHeaders
+      : [refreshedCookieHeaders];
+    assert.ok(
+      refreshedCookies.some(
+        (value) =>
+          value?.startsWith("docnet_doctor_session=") &&
+          value.includes("Path=/;"),
+      ),
+      "Existing doctor sessions must be upgraded to a root-path cookie.",
+    );
+    assert.ok(
+      refreshedCookies.some(
+        (value) =>
+          value?.startsWith("docnet_doctor_session=") &&
+          value.includes("Path=/api/doctor;") &&
+          value.includes("Max-Age=0"),
+      ),
+      "Legacy doctor session cookies must be cleared.",
+    );
 
     const profileSubmission = await app.inject({
       method: "PUT",
@@ -528,6 +567,12 @@ test("doctor portal profiles require approval and can be reviewed without a cent
       .from(doctorAccounts)
       .where(eq(doctorAccounts.id, doctorAccountId));
     assert.equal(approvedAccount?.status, "approved");
+    const chatContacts = await app.inject({
+      method: "GET",
+      url: "/api/chat/doctor/contacts?type=centres",
+      headers: { cookie: doctorCookie },
+    });
+    assert.equal(chatContacts.statusCode, 200, chatContacts.body);
     assert.equal(
       await getDoctor(database.db, doctorId),
       null,

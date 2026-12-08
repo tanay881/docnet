@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:booking": "tsx --test src/modules/appointments/schedule.test.ts src/modules/appointments/appointments.test.ts",
+    "test:chat": "tsx --test src/modules/chat/chat.test.ts",
     "test:config": "tsx --test src/config/config.test.ts",
     "test:auth": "tsx --test src/modules/auth/auth.test.ts",
     "admin:create": "tsx src/modules/admin/create-admin.ts",

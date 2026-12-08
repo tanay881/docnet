@@ -17,6 +17,8 @@ import {
   loadPatientAppointments,
   type PatientAppointment as PatientAppointmentData,
 } from "@/services/appointments";
+import ChatWorkspace from "@/features/chat/chat-workspace";
+import { loadChatCount, type ChatContactType } from "@/services/chat";
 
 function appointmentDate(value: string): string {
   return new Intl.DateTimeFormat("en-IN", {
@@ -44,7 +46,12 @@ function appointmentFee(paise: number): string {
   }).format(paise / 100);
 }
 
-type PatientDashboardSection = "overview" | "upcoming" | "history" | "account";
+type PatientDashboardSection =
+  | "overview"
+  | "upcoming"
+  | "history"
+  | "account"
+  | "chats";
 
 function isUpcomingAppointment(
   appointment: PatientAppointmentData,
@@ -114,6 +121,8 @@ export default function PatientProfile() {
   const router = useRouter();
   const [patient, setPatient] = useState<PatientAccount | null>(null);
   const [section, setSection] = useState<PatientDashboardSection>("overview");
+  const [chatType, setChatType] = useState<ChatContactType>("doctors");
+  const [chatCount, setChatCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [appointmentState, setAppointmentState] = useState<{
@@ -181,6 +190,36 @@ export default function PatientProfile() {
       });
     return () => {
       active = false;
+    };
+  }, [patientId]);
+
+  useEffect(() => {
+    if (!patientId) return;
+    let active = true;
+    const refresh = () => {
+      void loadChatCount("patient")
+        .then((count) => {
+          if (active) setChatCount(count);
+        })
+        .catch((cause: unknown) => {
+          if (active) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not load your unread message count.",
+            );
+          }
+        });
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 15_000);
+    window.addEventListener("docnet:chat-count-changed", refresh);
+    refresh();
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("docnet:chat-count-changed", refresh);
     };
   }, [patientId]);
 
@@ -421,6 +460,39 @@ export default function PatientProfile() {
                     </button>
                   </div>
                 </details>
+                <details
+                  className="dashboard-association-subnav"
+                  open={section === "chats"}
+                >
+                  <summary>
+                    Chats
+                    <span className="chat-navigation-count">
+                      {chatCount ?? "—"}
+                    </span>
+                  </summary>
+                  <div className="dashboard-association-subnav-links">
+                    <button
+                      aria-pressed={section === "chats" && chatType === "doctors"}
+                      onClick={() => {
+                        setChatType("doctors");
+                        setSection("chats");
+                      }}
+                      type="button"
+                    >
+                      Doctors
+                    </button>
+                    <button
+                      aria-pressed={section === "chats" && chatType === "centres"}
+                      onClick={() => {
+                        setChatType("centres");
+                        setSection("chats");
+                      }}
+                      type="button"
+                    >
+                      Centres
+                    </button>
+                  </div>
+                </details>
               </nav>
             </aside>
 
@@ -435,7 +507,9 @@ export default function PatientProfile() {
                         ? "Upcoming appointments"
                         : section === "history"
                           ? "Appointment history"
-                          : "Personal details"}
+                          : section === "account"
+                            ? "Personal details"
+                            : "Chats"}
                   </h1>
                   <p>
                     {section === "overview"
@@ -444,7 +518,9 @@ export default function PatientProfile() {
                         ? "Requests and confirmed visits scheduled for the future."
                         : section === "history"
                           ? "Your past, cancelled, and declined appointment requests."
-                          : "Your account information and contact verification status."}
+                          : section === "account"
+                            ? "Your account information and contact verification status."
+                            : "Private conversations with doctors and diagnostic centres linked to your appointments."}
                   </p>
                 </div>
                 <Link className="button button-small" href="/doctors">
@@ -754,6 +830,14 @@ export default function PatientProfile() {
                     </div>
                   </dl>
                 </section>
+              )}
+
+              {section === "chats" && (
+                <ChatWorkspace
+                  contactType={chatType}
+                  key={chatType}
+                  role="patient"
+                />
               )}
             </div>
           </div>

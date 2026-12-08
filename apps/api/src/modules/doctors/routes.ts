@@ -182,12 +182,24 @@ function setSessionCookie(
     httpOnly: true,
     secure: config.isProduction,
     sameSite: "lax",
-    path: "/api/doctor",
+    path: "/",
     maxAge: sessionMaxAgeSeconds,
+  });
+  reply.clearCookie(sessionCookieName, {
+    httpOnly: true,
+    secure: config.isProduction,
+    sameSite: "lax",
+    path: "/api/doctor",
   });
 }
 
 function clearSessionCookie(reply: FastifyReply, config: ApiConfig): void {
+  reply.clearCookie(sessionCookieName, {
+    httpOnly: true,
+    secure: config.isProduction,
+    sameSite: "lax",
+    path: "/",
+  });
   reply.clearCookie(sessionCookieName, {
     httpOnly: true,
     secure: config.isProduction,
@@ -396,6 +408,8 @@ export function registerDoctorRoutes(
   app.get("/api/doctor/auth/me", async (request, reply) => {
     const doctor = await requireDoctor(request, reply, database);
     if (!doctor) return;
+    const token = request.cookies[sessionCookieName];
+    if (token) setSessionCookie(reply, token, config);
     return { account: doctor };
   });
 

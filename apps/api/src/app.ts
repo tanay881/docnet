@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { registerAdminRoutes } from "./modules/admin/routes.js";
 import { registerAppointmentRoutes } from "./modules/appointments/routes.js";
 import { registerAuthRoutes } from "./modules/auth/routes.js";
+import { registerChatRoutes } from "./modules/chat/routes.js";
 import { registerDoctorRoutes } from "./modules/doctors/routes.js";
 import { registerPartnerRoutes } from "./modules/partners/routes.js";
 import { loadConfig, type ApiConfig } from "./config/config.js";
@@ -64,10 +65,6 @@ export function createApp(
       files: 1,
       parts: 2,
     },
-  });
-
-  app.addHook("onClose", async () => {
-    await database.pool.end();
   });
 
   app.get("/api/health", async () => ({
@@ -186,9 +183,13 @@ export function createApp(
 
   registerAuthRoutes(app, config, database);
   registerAppointmentRoutes(app, config, database);
+  registerChatRoutes(app, config, database);
   registerDoctorRoutes(app, config, database);
   registerPartnerRoutes(app, config, database);
   registerAdminRoutes(app, config, database);
+  app.addHook("onClose", async () => {
+    await database.pool.end();
+  });
 
   return app;
 }

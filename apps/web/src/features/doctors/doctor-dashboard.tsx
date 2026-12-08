@@ -18,6 +18,8 @@ import {
 import DoctorCentreAssociations, {
   type DoctorAssociationView,
 } from "@/features/doctors/doctor-centre-associations";
+import ChatWorkspace from "@/features/chat/chat-workspace";
+import { loadChatCount } from "@/services/chat";
 
 function reviewLabel(profile: DoctorProfile | null): string {
   if (!profile) return "Profile not submitted";
@@ -31,9 +33,11 @@ function reviewLabel(profile: DoctorProfile | null): string {
 export default function DoctorDashboard({
   section = "overview",
   associationView = "active",
+  chatView = "centres",
 }: {
-  section?: "overview" | "profile" | "centres";
+  section?: "overview" | "profile" | "centres" | "chats";
   associationView?: DoctorAssociationView;
+  chatView?: "centres" | "patients";
 }) {
   const router = useRouter();
   const [account, setAccount] = useState<DoctorAccount | null>(null);
@@ -43,6 +47,7 @@ export default function DoctorDashboard({
     requests?: DoctorPartnerAssociation[];
     error?: string;
   } | null>(null);
+  const [chatCount, setChatCount] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [specialty, setSpecialty] = useState("");
   const [qualification, setQualification] = useState("");
@@ -139,6 +144,44 @@ export default function DoctorDashboard({
     profile?.reviewStatus,
     section,
   ]);
+
+  useEffect(() => {
+    if (
+      account?.status !== "approved" ||
+      !account.doctorId ||
+      profile?.reviewStatus !== "approved"
+    ) {
+      return;
+    }
+
+    let active = true;
+    const refresh = () => {
+      void loadChatCount("doctor")
+        .then((count) => {
+          if (active) setChatCount(count);
+        })
+        .catch((cause: unknown) => {
+          if (active) {
+            setError(
+              cause instanceof Error
+                ? cause.message
+                : "Could not load your unread message count.",
+            );
+          }
+        });
+    };
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, 15_000);
+    window.addEventListener("docnet:chat-count-changed", refresh);
+    refresh();
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("docnet:chat-count-changed", refresh);
+    };
+  }, [account?.doctorId, account?.status, profile?.reviewStatus]);
 
   useEffect(
     () => () => {
@@ -329,6 +372,39 @@ export default function DoctorDashboard({
                     </Link>
                   </div>
                 </details>
+                <details
+                  className="dashboard-association-subnav"
+                  open={section === "chats"}
+                >
+                  <summary>
+                    Chats
+                    <span className="chat-navigation-count">
+                      {chatCount ?? "—"}
+                    </span>
+                  </summary>
+                  <div className="dashboard-association-subnav-links">
+                    <Link
+                      aria-current={
+                        section === "chats" && chatView === "centres"
+                          ? "page"
+                          : undefined
+                      }
+                      href="/doctor/dashboard/chats/centres"
+                    >
+                      Centres
+                    </Link>
+                    <Link
+                      aria-current={
+                        section === "chats" && chatView === "patients"
+                          ? "page"
+                          : undefined
+                      }
+                      href="/doctor/dashboard/chats/patients"
+                    >
+                      Patients
+                    </Link>
+                  </div>
+                </details>
               </nav>
             </aside>
 
@@ -341,14 +417,18 @@ export default function DoctorDashboard({
                       ? "Doctor dashboard"
                       : section === "profile"
                         ? "Your professional profile"
-                        : "Diagnostic centre associations"}
+                        : section === "chats"
+                          ? "Chats"
+                          : "Diagnostic centre associations"}
                   </h1>
                   <p>
                     {section === "overview"
                       ? "A quick view of your profile status and diagnostic centre connections."
                       : section === "profile"
                         ? "Manage the professional details DocNet reviews before publication."
-                        : "Find participating centres, manage requests, and review proposed association terms."}
+                        : section === "chats"
+                          ? "Private conversations with patients and connected diagnostic centres."
+                          : "Find participating centres, manage requests, and review proposed association terms."}
                   </p>
                 </div>
                 <span
@@ -578,6 +658,23 @@ export default function DoctorDashboard({
                     </section>
                   </aside>
                 </div>
+              ) : section === "chats" ? (
+                profile?.reviewStatus === "approved" &&
+                account?.status === "approved" ? (
+                  <ChatWorkspace
+                    contactType={chatView === "patients" ? "patients" : "centres"}
+                    key={chatView}
+                    role="doctor"
+                  />
+                ) : (
+                  <section className="doctor-profile-panel doctor-associations-locked">
+                    <p className="section-kicker">PRIVATE MESSAGES</p>
+                    <h2>Chat is not available yet</h2>
+                    <p>
+                      Chats unlock after DocNet approves your doctor profile.
+                    </p>
+                  </section>
+                )
               ) : profile?.reviewStatus === "approved" &&
                 account?.status === "approved" ? (
                 <DoctorCentreAssociations view={associationView} />

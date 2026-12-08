@@ -221,7 +221,11 @@ export default function CentreProfile({ params }: CentrePageProps) {
                       className="centre-location-map centre-location-map-placeholder"
                       role="status"
                     >
-                      Google Maps is not configured for this website.
+                      Map unavailable. Set
+                      {" "}
+                      NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY in
+                      {" "}
+                      apps/web/.env.local and restart the web server.
                     </div>
                   )}
                 </article>

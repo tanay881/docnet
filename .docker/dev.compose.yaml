@@ -1,0 +1,74 @@
+name: docnet-dev
+
+networks:
+  docnet-dev:
+    driver: bridge
+
+services:
+  docnet-dev-database:
+    container_name: docnet-dev-database
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: docnet_dev
+    ports:
+      - "15697:5432"
+    networks:
+      - docnet-dev
+    volumes:
+      - database:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  docnet-dev-phpmyadmin:
+    container_name: docnet-dev-phpmyadmin
+    image: phpmyadmin/phpmyadmin
+    ports:
+      - "17647:80"
+    environment:
+      PMA_HOST: docnet-dev-database
+      PMA_PORT: 3306
+      PMA_USER: root
+      PMA_PASSWORD: password
+    depends_on:
+      - docnet-dev-database
+    networks:
+      - docnet-dev
+    restart: unless-stopped
+
+  docnet-dev-proxy:
+    container_name: docnet-dev-proxy
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - docnet-dev
+    volumes:
+      - ../nginx.secure.dev.conf:/etc/nginx/nginx.conf:ro
+      - ../localhost-cert.pem:/etc/nginx/certs/localhost-cert.pem:ro
+      - ../localhost-key.pem:/etc/nginx/certs/localhost-key.pem:ro
+    restart: unless-stopped
+
+  docnet-dev-floci:
+    container_name: docnet-dev-floci
+    image: floci/floci:nightly
+    ports:
+      - "16061:4566"
+    volumes:
+      - docnet-dev-floci-data:/var/lib/floci
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      FLOCI_LOG_LEVEL: info
+      FLOCI_STORAGE_MODE: persistent
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+      FLOCI_SECURITY_EXTRA_CORS_ALLOWED_ORIGINS: "https://docnet.dev,storage.docnet.dev,server.docnet.dev"
+      FLOCI_SECURITY_EXTRA_CORS_ALLOWED_HEADERS: "*"
+      FLOCI_SECURITY_EXTRA_CORS_EXPOSE_HEADERS: "ETag"
+    networks:
+      - docnet-dev
+    restart: unless-stopped
+
+volumes:
+  database:
+  docnet-dev-floci-data:
